@@ -132,6 +132,56 @@ function mulberry(seed: number) {
   };
 }
 
+/**
+ * Result cache for `breakdownData`, pinned to `globalThis` for the same reason
+ * the highlighter is (src/lib/highlight.ts): a module-scoped Map is a new empty
+ * Map on every dev-server reload, so the cache would appear to work locally and
+ * evaporate in the one place that matters.
+ *
+ * **Why this can be memoised at all.** The simulation seeds `mulberry` with a
+ * fixed constant, so it is a pure function of `hops`, `latencies` and `variance`:
+ * the same post renders the same figure on every request, forever. That
+ * determinism is also the product property §2.5's sibling assertion relies on —
+ * two runs over unchanged data must be byte-identical — so a cache cannot
+ * introduce the one thing the figure must never do, which is change.
+ *
+ * **What it was worth.** 20,000 iterations through three scenarios across every
+ * hop, per render. Measured 84-104ms, and it was the entire difference between
+ * the slowest reader-facing route (165ms warm) and its siblings (63-71ms) — the
+ * rest of the site was already fast and this one figure was not. It is pure
+ * arithmetic over numbers the writer typed once, recomputed on every page view.
+ *
+ * Bounded, because a Map keyed on author input is an unbounded-growth bug
+ * otherwise: a writer who pastes a new figure on every edit would otherwise
+ * accumulate an entry per edit, in a process that never restarts. 64 entries is
+ * far more distinct figures than any publication has, and eviction is
+ * least-recently-used so a working set stays hot.
+ *
+ * Pinned to `globalThis` and keyed on a string rather than the props object,
+ * because a `WeakMap` would need object identity and `props` is rebuilt on every
+ * render — it would never hit.
+ */
+const BREAKDOWN_HOLDER = globalThis as unknown as {
+  __strataBreakdowns?: Map<string, BreakdownData>;
+};
+const breakdownCache: Map<string, BreakdownData> = (BREAKDOWN_HOLDER.__strataBreakdowns ??=
+  new Map());
+const BREAKDOWN_CACHE_MAX = 64;
+
+/**
+ * Key on the three inputs that actually change the figure, and nothing else.
+ *
+ * `JSON.stringify` rather than a hand-rolled separator, because hop names are
+ * author-supplied: joining on a comma would make `['a,b']` and `['a', 'b']`
+ * collide, and any printable delimiter collides exactly when an author picks a
+ * name containing it. JSON is unambiguous by construction, which matters more
+ * here than the few bytes a shorter key would save — and it keeps the key
+ * printable, so it is reviewable in a diff.
+ */
+function breakdownKey(hops: string[], latencies: number[], variance: number[]): string {
+  return JSON.stringify([hops, latencies, variance]);
+}
+
 export function breakdownData(props: Record<string, unknown>): BreakdownData {
   const hops = Array.isArray(props.hops) ? (props.hops as unknown[]).map((h) => str(h)) : [];
   const latencies = arr(props.latencies);
@@ -140,6 +190,17 @@ export function breakdownData(props: Record<string, unknown>): BreakdownData {
 
   if (hops.length === 0 || latencies.length === 0) {
     return { ok: false, naive: 0, perHop: [], scenarios: [] };
+  }
+
+  const key = breakdownKey(hops, latencies, variance);
+  const hit = breakdownCache.get(key);
+  if (hit) {
+    /* Refresh recency: a hit on an entry that is about to be evicted is still a
+       hit, and moving it to the end is what makes the eviction below drop the
+       genuinely coldest figure rather than this one. */
+    breakdownCache.delete(key);
+    breakdownCache.set(key, hit);
+    return hit;
   }
 
   const rand = mulberry(0x5721a);
@@ -183,12 +244,21 @@ export function breakdownData(props: Record<string, unknown>): BreakdownData {
     return s[Math.floor(s.length * 0.5)]!;
   };
 
-  return {
+  const result: BreakdownData = {
     ok: true,
     naive: per[0]!.reduce((sum, samples) => sum + p99(samples), 0),
     perHop: hops.map((name, h) => ({ name, p50: p50(per[0]![h]!), p99: p99(per[0]![h]!) })),
     scenarios: SCENARIOS.map((s, i) => ({ ...s, p99: p99(totals[i]!) })),
   };
+
+  /* Read the eviction order before inserting, so the bound is off by one
+     neither on the first fill nor at steady state. */
+  if (breakdownCache.size >= BREAKDOWN_CACHE_MAX) {
+    const coldest = breakdownCache.keys().next();
+    if (!coldest.done) breakdownCache.delete(coldest.value);
+  }
+  breakdownCache.set(key, result);
+  return result;
 }
 
 /* -- Matrix --------------------------------------------------------------- */

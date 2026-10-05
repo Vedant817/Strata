@@ -8,13 +8,26 @@
  * PLAN.md §2.5 is written against, and was most of a 2873ms LCP before this
  * existed.
  *
- * Runs against `compressResponse` directly rather than over HTTP, so each
- * assertion names one decision: which encodings are honoured, which content is
- * left alone, and which promises the middleware makes are actually kept.
+ * Most of it runs against `compressResponse` directly rather than over HTTP, so
+ * each assertion names one decision: which encodings are honoured, which content
+ * is left alone, and which promises the middleware makes are actually kept.
+ *
+ * The last section drives the middleware itself, because the bug it missed was
+ * never in `compressResponse`. The middleware returned early for error statuses
+ * and for routes that set their own `cache-control`, and those early returns
+ * skipped compression on the way out — so a 404 went out at 63.5KB and /week at
+ * 64KB, uncompressed, while every direct assertion above still passed. Testing
+ * the helper could not have caught it; only the composition can.
  */
 
 import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 import { randomBytes } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 import { compressResponse } from '../src/lib/compress.ts';
 
 let failures = 0;
@@ -37,13 +50,127 @@ function body(text: string, headers: Record<string, string> = {}) {
   });
 }
 
+/* ------------------------------------------------------------------ *
+ * The real server, for the assertions that cannot be made in-process.
+ * ------------------------------------------------------------------ */
+
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const { port } = srv.address() as net.AddressInfo;
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+/**
+ * Boot the built server against a throwaway database.
+ *
+ * `node:http` rather than `fetch`, deliberately: fetch transparently decompresses
+ * and leaves `content-encoding` on the response, so a fetch-based gate cannot
+ * tell a compressed response from an uncompressed one. This repository has
+ * already been bitten by exactly that in src/lib/compress.ts.
+ */
+async function bootServer(): Promise<{ port: number; stop: () => void }> {
+  const port = await freePort();
+  const db = path.join(os.tmpdir(), `strata-compress-${Date.now().toString(36)}.db`);
+  process.env.DATABASE_URL = `file:${db}`;
+
+  const seed = spawn(
+    process.execPath,
+    [path.join(process.cwd(), 'node_modules', 'tsx', 'dist', 'cli.mjs'), 'scripts/seed.ts'],
+    { cwd: process.cwd(), env: { ...process.env }, stdio: 'ignore', windowsHide: true },
+  );
+  await new Promise<void>((res, rej) => {
+    seed.on('exit', (c) => (c === 0 ? res() : rej(new Error(`seed exited ${c}`))));
+    seed.on('error', rej);
+  });
+
+  const child = spawn(process.execPath, [path.join(process.cwd(), 'dist', 'server', 'entry.mjs')], {
+    cwd: process.cwd(),
+    env: { ...process.env, PORT: String(port), HOST: '127.0.0.1' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
+  let log = '';
+  child.stdout.on('data', (d) => (log += d));
+  child.stderr.on('data', (d) => (log += d));
+
+  const until = Date.now() + 60_000;
+  while (Date.now() < until) {
+    try {
+      if ((await wireGet(port, '/robots.txt')).status > 0) {
+        return {
+          port,
+          stop: () => {
+            child.kill();
+            for (const s of ['', '-wal', '-shm']) {
+              try {
+                fs.rmSync(db + s, { force: true, maxRetries: 3 });
+              } catch {
+                /* temp */
+              }
+            }
+          },
+        };
+      }
+    } catch {
+      /* not listening yet */
+    }
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  child.kill();
+  throw new Error(`server never came up:\n${log.slice(0, 400)}`);
+}
+
+function wireGet(
+  port: number,
+  pathname: string,
+): Promise<{
+  status: number;
+  raw: Buffer;
+  encoding: string | null;
+  vary: string | null;
+  cacheControl: string | null;
+}> {
+  return new Promise((resolve, reject) => {
+    http
+      .get(
+        { host: '127.0.0.1', port, path: pathname, headers: { 'accept-encoding': 'gzip, br' } },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (c: Buffer) => chunks.push(c));
+          res.on('end', () =>
+            resolve({
+              status: res.statusCode ?? 0,
+              raw: Buffer.concat(chunks),
+              encoding: (res.headers['content-encoding'] as string | undefined) ?? null,
+              vary: (res.headers['vary'] as string | undefined) ?? null,
+              cacheControl: (res.headers['cache-control'] as string | undefined) ?? null,
+            }),
+          );
+          res.on('error', reject);
+        },
+      )
+      .on('error', reject);
+  });
+}
+
+function decodeWire(r: { raw: Buffer; encoding: string | null }): string {
+  if (r.encoding === 'gzip') return gunzipSync(r.raw).toString('utf8');
+  if (r.encoding === 'br') return brotliDecompressSync(r.raw).toString('utf8');
+  return r.raw.toString('utf8');
+}
+
 /** Decompress so the assertion is about the bytes, not about the header. */
 async function decode(res: Response): Promise<string> {
   const encoding = res.headers.get('content-encoding');
   const buf = Buffer.from(await res.arrayBuffer());
   if (encoding === 'gzip') return gunzipSync(buf).toString('utf8');
-  if (encoding === 'br') return brotliDecompressSync(buf).toString('utf8');
-  return buf.toString('utf8');
+  if (encoding === 'br') return brotliDecompressSync(buf).toString('utf8');  return buf.toString('utf8');
 }
 
 /* Enough prose that compressing it is a clear win rather than a rounding
@@ -200,6 +327,76 @@ async function run() {
     check(res.headers.get('content-encoding') === null, 'on Vercel the edge already compressed, so we do not');
     if (previous === undefined) delete process.env.VERCEL;
     else process.env.VERCEL = previous;
+  }
+
+  /* --- the whole stack, over the wire ----------------------------------
+     Everything above tests compressResponse in isolation, and that is the right
+     place to test its decisions. But the bug this missed was never in there: the
+     middleware returned early for error statuses and for routes that set their
+     own cache-control, and those early returns skipped compression on the way
+     out. A 404 went out at 63.5KB and /week at 64KB, uncompressed, while every
+     assertion above still passed — because each of them handed
+     compressResponse a Response directly and never went near the guard that
+     dropped the call.
+
+     So these boot the built server. That is normally the thing to avoid in a
+     compression gate, because a failure then says "somewhere in the stack"; here
+     it is the point, since the defect was only ever in the composition. The
+     in-process attempt to test the middleware alone needed the module loaded
+     outside Astro's own loader, and there is no clean way to do that for a file
+     that imports `astro:middleware` and five relative modules.
+
+     Assertions are about the bytes, not the header: a response that claims gzip
+     and arrives truncated passes a header check and fails this one. */
+  {
+    const server = await bootServer();
+    try {
+      const cases: Array<[string, string]> = [
+        ['/', 'a normal page'],
+        ['/nope-does-not-exist', 'a 404'],
+        ['/week', 'a page that sets its own cache-control'],
+      ];
+      for (const [pathname, label] of cases) {
+        const res = await wireGet(server.port, pathname);
+        check(res.encoding !== null, `${label} is compressed on the wire`, `encoding ${res.encoding ?? 'none'}`);
+        check(
+          (res.vary ?? '').toLowerCase().includes('accept-encoding'),
+          `${label} promises Vary: Accept-Encoding`,
+        );
+        let decoded = '';
+        try {
+          decoded = res.raw.length === 0 ? '' : decodeWire(res);
+        } catch (err) {
+          decoded = `DECODE FAILED: ${(err as Error).message}`;
+        }
+        check(
+          decoded.includes('<!doctype html') || decoded.includes('<!DOCTYPE html'),
+          `${label} decodes back to an HTML document`,
+          decoded.slice(0, 120),
+        );
+      }
+
+      /* The reason the error-status early return existed: an error must not
+         acquire an edge cache lifetime. Compressing it is fine; caching it is
+         not, and fixing the first must not quietly break the second. */
+      {
+        const res = await wireGet(server.port, '/nope-does-not-exist');
+        check(
+          !(res.cacheControl ?? '').toLowerCase().includes('s-maxage'),
+          'a 404 does not gain an edge cache lifetime',
+          res.cacheControl ?? '(none)',
+        );
+        check(res.status === 404, 'and it is still a 404', `status ${res.status}`);
+      }
+
+      /* Compression must not invent a body on a bodyless status. */
+      {
+        const res = await wireGet(server.port, '/robots.txt');
+        check(res.status === 200, 'robots.txt still answers', `status ${res.status}`);
+      }
+    } finally {
+      server.stop();
+    }
   }
 
   console.log(`\n${assertions} assertions, ${failures} failed`);

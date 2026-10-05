@@ -74,13 +74,28 @@ export const onRequest = defineMiddleware(async (context, next) => {
   const response = await next();
   const { pathname } = context.url;
 
-  // Never cache an error into an edge: a 500 that sticks for an hour is a
-  // self-inflicted outage.
-  if (response.status >= 400) return response;
+  /* Two independent decisions, and this used to be one.
 
-  // Anything already decided by the route wins. A page that sets its own
-  // headers knows something this table does not.
-  if (response.headers.has('cache-control')) return response;
+     **Whether we set a `cache-control`.** Never on an error — a 500 that sticks
+     in an edge for an hour is a self-inflicted outage — and never on a route
+     that has already set its own, because a page that knows something about its
+     own freshness knows more than this table does.
+
+     **Whether we compress.** A separate promise, kept on every response we can.
+
+     Returning early for either of the first two also skipped compression, which
+     is how a 63.5KB 404 page and a 64KB /week went out on the wire uncompressed
+     while every other page was being squeezed. Nothing about an error page or a
+     route-owned cache header makes its body smaller. The Vercel edge hides it,
+     because the edge compresses everything that reaches it — which is exactly
+     how a bug that only exists on the standalone server, CI and any self-hosted
+     deploy survives being invisible in production. */
+  const routeOwnsCacheHeader = response.headers.has('cache-control');
+  const setCacheHeader = response.status < 400 && !routeOwnsCacheHeader;
+
+  if (!setCacheHeader) {
+    return compressResponse(response, context.request.headers.get('accept-encoding'));
+  }
 
   const header = isPublic(pathname)
     ? `${headerFor(pathname)}`
