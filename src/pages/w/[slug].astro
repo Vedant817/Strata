@@ -541,18 +541,18 @@ const jsonLd = [
         };
         const beat = async () => {
           try {
-            await fetch('/api/presence', {
+            const res = await fetch('/api/presence', {
               method: 'POST',
               headers: { 'content-type': 'application/json' },
               body: JSON.stringify({ postId }),
               keepalive: true,
             });
-            const res = await fetch(`/api/presence?postId=${encodeURIComponent(postId)}`);
-            if (!res.ok) return;
-            const json = await res.json();
-            if (typeof json.readers === 'number') paint(json.readers);
+            if (!res.ok) { paint(0); return; }
+            const json = await res.json().catch(() => null);
+            paint(json && typeof json.readers === 'number' ? json.readers : 0);
           } catch {
-            // Ambient. Never break the page over it.
+            // Retire stale counts when the heartbeat cannot confirm them.
+            paint(0);
           }
         };
         const tick = () => {
