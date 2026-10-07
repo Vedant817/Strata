@@ -11,20 +11,31 @@ import { ANON_COOKIE } from '../../lib/prefs';
  * than dressed up as a working confirmation email.
  */
 export const POST: APIRoute = async ({ request, cookies }) => {
+  const origin = request.headers.get('origin');
+  if (
+    (origin !== null && origin !== new URL(request.url).origin) ||
+    request.headers.get('sec-fetch-site') === 'cross-site'
+  ) {
+    return new Response('Request a claim from this site.', { status: 403 });
+  }
+
   const form = await request.formData().catch(() => null);
   const handle = form?.get('handle');
   const email = form?.get('email');
-  /* The cookie is the identity, never the form field. A hidden field is
-     attacker-supplied: honouring it would let one browser claim another's
-     notes, and a stale field would orphan the very notes being claimed. The
-     field stays only so the form works before the cookie is set. */
-  const anonId = cookies.get(ANON_COOKIE)?.value || (form?.get('anon') as string) || '';
+  // The submitted hidden field cannot establish ownership of another browser's
+  // notes. Visiting /write sets this cookie before the form can be submitted.
+  const anonId = cookies.get(ANON_COOKIE)?.value ?? '';
 
   if (typeof handle !== 'string' || typeof email !== 'string') {
     return new Response('Missing handle or email.', { status: 400 });
   }
+  if (!anonId) {
+    return new Response('Enable cookies and reload the write page before requesting a claim.', {
+      status: 400,
+    });
+  }
 
-  const result = await requestHandleClaim({ handle, email, anonId });
+  const result = await requestHandleClaim({ handle, email, anonId, allowExisting: isMailConfigured() });
   if (!result.ok) {
     return new Response(result.error, { status: 400 });
   }
@@ -71,8 +82,10 @@ export const POST: APIRoute = async ({ request, cookies }) => {
       );
     }
     mailed = true;
-  } else {
-    console.log('[strata] claim link issued (shown in the UI; no mailer configured):', link);
+  }
+
+  if (!mailed) {
+    console.log('[strata] claim link issued:', link);
   }
 
   const url = new URL('/write', site);
@@ -80,6 +93,7 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   // in the URL. With mail it never touches the page.
   if (!mailed) url.searchParams.set('claim', result.token);
   else url.searchParams.set('mailed', cleanHandle);
+  url.hash = 'handle';
   return Response.redirect(url, 303);
 };
 

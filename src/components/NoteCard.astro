@@ -18,6 +18,7 @@ interface Props {
   isAuthor: boolean;
   /** This reader wrote it — the only condition under which edit and delete show. */
   isMine?: boolean;
+  isPrivate?: boolean;
   isAccepted: boolean;
   onOlderRevision: boolean;
   anchorLost: boolean;
@@ -48,6 +49,7 @@ const {
   editedAt,
   isAuthor,
   isMine = false,
+  isPrivate = false,
   isAccepted,
   onOlderRevision,
   anchorLost,
@@ -88,10 +90,10 @@ const back = returnTo || Astro.url.pathname + Astro.url.search;
 /* Replies do not thread further and do not carry reactions: a conversation
    three deep is unreadable in a 19rem rail. But a reply is still its author's
    words, so edit and delete stay available on it. */
-const canReact = depth === 0;
-const canReply = depth === 0;
+const canReact = depth === 0 && !isPrivate;
+const canReply = depth === 0 && !isPrivate;
 const canEdit = isMine;
-const showAccept = canAccept && !isMine && !isAccepted && ACCEPTABLE.includes(kind);
+const showAccept = canAccept && !isPrivate && !isMine && !isAccepted && ACCEPTABLE.includes(kind);
 const totalReactions = reactions.useful + reactions.insightful + reactions.source;
 ---
 
@@ -108,6 +110,7 @@ const totalReactions = reactions.useful + reactions.insightful + reactions.sourc
   <p class="meta flex flex-wrap items-center gap-x-2">
     <span class:list={['note-kind-' + kind]}>
       {LABELS[kind]}
+      {isPrivate && <span> · Only you</span>}
       {isAccepted && <span class="text-pine"> · accepted</span>}
     </span>
   </p>

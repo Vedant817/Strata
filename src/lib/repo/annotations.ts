@@ -14,7 +14,7 @@ import { and, asc, eq, gte, inArray, isNull, or, sql } from 'drizzle-orm';
 import { readyDb } from '../db';
 import { annotations, annotationReactions, annotationReports, posts, users } from '../db/schema';
 import { nanoid } from '../ids';
-import { stripInline } from '../inline';
+import { renderedInlineText, stripInline } from '../inline';
 import {
   AUTHOR_ONLY_KINDS,
   type Annotation,
@@ -48,6 +48,25 @@ export function makeAnchor(blockId: string, text: string, start: number, end: nu
     prefix: text.slice(Math.max(0, start - CONTEXT), start),
     suffix: text.slice(end, end + CONTEXT),
   };
+}
+
+/** Recover only anchors demonstrably written by the old raw-source slicing path. */
+export function recoverLegacyAnchor(anchor: Anchor, originalSource: string): Anchor | null {
+  if (!Number.isInteger(anchor.start) || !Number.isInteger(anchor.end) ||
+      anchor.start < 0 || anchor.end <= anchor.start || anchor.end > originalSource.length) return null;
+  const raw = makeAnchor(anchor.blockId, originalSource, anchor.start, anchor.end);
+  if (raw.quote !== anchor.quote || raw.prefix !== anchor.prefix || raw.suffix !== anchor.suffix) return null;
+  const rendered = renderedInlineText(originalSource).replace(/\s+/g, ' ').trim();
+  if (resolveAnchor(anchor, rendered).status !== 'lost') return null;
+  // Old API offsets referred to uncollapsed plain text. Preserve that coordinate
+  // system first, then map whitespace into today's rendered coordinate system.
+  const oldPlain = stripInline(originalSource);
+  if (oldPlain.replace(/\s+/g, ' ').trim() !== rendered || anchor.end > oldPlain.length) return null;
+  const start = oldPlain.slice(0, anchor.start).replace(/\s+/g, ' ').trimStart().length;
+  const quote = oldPlain.slice(anchor.start, anchor.end).replace(/\s+/g, ' ');
+  if (rendered.slice(start, start + quote.length) !== quote) return null;
+  const recovered = makeAnchor(anchor.blockId, rendered, start, start + quote.length);
+  return recovered.quote.trim().length >= 2 ? recovered : null;
 }
 
 export type AnchorStatus =
@@ -182,7 +201,7 @@ function parseReactionCounts(
 
 const replyCounts = sql<number>`
   (select count(*) from annotations r
-   where r.parent_id = ${annotations.id} and r.status = 'visible')`;
+   where r.parent_id = ${annotations.id} and r.status = 'visible' and r.is_private = 0)`;
 
 /** Columns every note listing needs. Shared by the article and publication
  *  scopes so the two views cannot drift apart in what they expose. */
@@ -196,6 +215,10 @@ const noteSelect = {
   pinnedVersion: sql<number | null>`(
     select version_number from post_versions pv where pv.id = ${annotations.versionId}
   )`,
+  pinnedBlockText: sql<string | null>`(
+    select text from blocks b where b.version_id = ${annotations.versionId}
+    and b.block_id = ${annotations.blockId} limit 1
+  )`,
   reactions: reactionCounts,
   replies: replyCounts,
 } as const;
@@ -205,6 +228,7 @@ type NoteRow = {
   authorHandle: string | null;
   authorName: string | null;
   pinnedVersion: number | null;
+  pinnedBlockText: string | null;
   reactions: Record<string, number> | string | null;
   replies: number | null;
 };
@@ -256,7 +280,7 @@ function toView(row: NoteRow, viewer: Viewer): AnnotationView | null {
     isAuthor: Boolean(note.authorId && note.authorId === viewer.authorId),
     isMine: Boolean(
       (note.authorId && viewer.authorId && note.authorId === viewer.authorId) ||
-        (note.anonId && viewer.anonId && note.anonId === viewer.anonId),
+        (!note.authorId && note.anonId && viewer.anonId && note.anonId === viewer.anonId),
     ),
     versionNumber: Number(row.pinnedVersion ?? 1),
     reactions: parseReactionCounts(row.reactions),
@@ -265,7 +289,7 @@ function toView(row: NoteRow, viewer: Viewer): AnnotationView | null {
 }
 
 /**
- * All public notes on a post, oldest first, with anchors resolved against the
+ * Public notes and this reader's private notes, oldest first, resolved against the
  * given block texts. Replies are attached to their parent in the caller.
  */
 export async function listAnnotations(
@@ -274,6 +298,10 @@ export async function listAnnotations(
   opts: { anonId?: string | null; authorId?: string | null; currentVersionId: string } = { currentVersionId: '' },
 ): Promise<AnnotationView[]> {
   const database = await readyDb();
+  const ownPrivate = or(
+    opts.authorId ? eq(annotations.authorId, opts.authorId) : undefined,
+    opts.anonId ? and(isNull(annotations.authorId), eq(annotations.anonId, opts.anonId)) : undefined,
+  );
   const rows = await database
     .select(noteSelect)
     .from(annotations)
@@ -282,7 +310,7 @@ export async function listAnnotations(
       and(
         eq(annotations.postId, postId),
         eq(annotations.status, 'visible'),
-        eq(annotations.isPrivate, false),
+        or(eq(annotations.isPrivate, false), ownPrivate),
       ),
     )
     .orderBy(asc(annotations.createdAt));
@@ -296,15 +324,18 @@ export async function listAnnotations(
       if (!row.note.anchor) return null;
       const view = toView(row, opts);
       if (!view) return null;
-      const parsed = safeAnchor(row.note.anchor);
+      const stored = safeAnchor(row.note.anchor);
+      const parsed = stored && row.pinnedBlockText
+        ? recoverLegacyAnchor(stored, row.pinnedBlockText) ?? stored : stored;
       // Match against what the reader saw, not the stored markup. Anchors are
       // created from rendered selections, so resolving against raw text with
       // `*emphasis*` markers would mark every note on a formatted sentence as
       // lost. See the write path for the same normalization.
-      const text = stripInline(blockTexts.get(view.blockId) ?? '');
+      const text = renderedInlineText(blockTexts.get(view.blockId) ?? '').replace(/\s+/g, ' ').trim();
       const resolved = parsed ? resolveAnchor(parsed, text) : { status: 'lost' as const, start: 0, end: 0 };
       return {
         ...view,
+        anchor: parsed ?? view.anchor,
         resolved,
         onOlderRevision: row.note.versionId !== opts.currentVersionId && resolved.status !== 'lost',
       } satisfies AnnotationView;
@@ -366,7 +397,7 @@ export async function listPublicationAnnotations(
       if (note.postId !== null || note.blockId !== null || note.anchor !== null) return null;
       const isMine = Boolean(
         (note.authorId && opts.authorId && note.authorId === opts.authorId) ||
-          (note.anonId && opts.anonId && note.anonId === opts.anonId),
+          (!note.authorId && note.anonId && opts.anonId && note.anonId === opts.anonId),
       );
       return {
         id: note.id,
@@ -480,12 +511,12 @@ async function insertNoteOnce(
 
   const author = withStamp.authorId
     ? eq(annotations.authorId, withStamp.authorId)
-    : eq(annotations.anonId, withStamp.anonId ?? '');
+    : and(isNull(annotations.authorId), eq(annotations.anonId, withStamp.anonId ?? ''));
   const target = withStamp.parentId
     ? eq(annotations.parentId, withStamp.parentId)
     : withStamp.blockId
       ? eq(annotations.blockId, withStamp.blockId)
-      : eq(annotations.postId, withStamp.postId ?? '');
+      : and(isNull(annotations.postId), isNull(annotations.parentId));
 
   const near = await database
     .select({ id: annotations.id })
@@ -494,6 +525,10 @@ async function insertNoteOnce(
       and(
         author,
         target,
+        withStamp.postId ? eq(annotations.postId, withStamp.postId) : isNull(annotations.postId),
+        eq(annotations.isPrivate, withStamp.isPrivate ?? false),
+        eq(annotations.kind, withStamp.kind ?? 'comment'),
+        withStamp.anchor ? eq(annotations.anchor, withStamp.anchor) : isNull(annotations.anchor),
         eq(annotations.body, withStamp.body),
         gte(annotations.createdAt, createdAt - REPEAT_WINDOW_MS),
       ),
@@ -596,7 +631,7 @@ export async function editAnnotation(id: string, body: string, authorId: string 
   const existing = await getAnnotation(id);
   if (!existing) return false;
   const mine =
-    (authorId && existing.authorId === authorId) || (!authorId && existing.anonId === anonId);
+    (authorId && existing.authorId === authorId) || (!existing.authorId && existing.anonId === anonId);
   if (!mine) return false;
   await database
     .update(annotations)
@@ -611,7 +646,7 @@ export async function deleteAnnotation(id: string, opts: { authorId?: string | n
   if (!existing) return false;
   const mine =
     (opts.authorId && existing.authorId === opts.authorId) ||
-    (!opts.authorId && existing.anonId === opts.anonId);
+    (!existing.authorId && existing.anonId === opts.anonId);
   if (!mine) return false;
   // Soft delete: a thread someone else replied to should not vanish.
   await database
@@ -653,7 +688,7 @@ export async function replyToAnnotation(input: {
   authorId: string | null;
 }): Promise<{ ok: true; id: string; duplicate: boolean } | { ok: false; error: string }> {
   const parent = await getAnnotation(input.parentId);
-  if (!parent || parent.status !== 'visible') {
+  if (!parent || parent.status !== 'visible' || parent.isPrivate) {
     return { ok: false, error: 'The note you replied to is gone.' };
   }
   // A publication note has no parent post and therefore no anchor. Its replies

@@ -11,7 +11,7 @@ import type { Block } from '../lib/blocks';
 import { blockInlineSource } from '../lib/blocks';
 import { renderInline, slugify } from '../lib/inline';
 import { findQuoteRange, renderRanges, type InlineRange } from '../lib/inline-diff';
-import { highlightCode, type Highlighted } from '../lib/highlight';
+import { highlightCode, preloadCodeLanguages, type Highlighted } from '../lib/highlight';
 import { runnableFor } from '../lib/sandbox';
 import type { AnnotationView } from '../lib/repo/annotations';
 import NoteCard from './NoteCard.astro';
@@ -55,6 +55,8 @@ const {
 /* Highlight every code block up front, in parallel, so the render loop below
    stays synchronous. One Shiki instance is created and reused per process. */
 const codeHighlight = new Map<string, Highlighted>();
+await preloadCodeLanguages(blocks.flatMap((block) => block.type === 'code' ? [block.lang] : []))
+  .catch((err) => console.error('[strata] grammar preload failed:', err));
 await Promise.all(
   blocks
     .filter((b) => b.type === 'code')
@@ -123,9 +125,9 @@ const segHtml = (segments: Array<{ type: string; html?: string; text: string }>)
           }
         }
         if (first && first.resolved.status !== 'lost' && first.anchor.quote) {
-          ranges.push({
-            start: first.resolved.start,
-            end: first.resolved.end,
+          const noteRange = findQuoteRange(source, first.anchor.quote, block.type === 'primer' ? 0 : first.resolved.start);
+          if (noteRange) ranges.push({
+            ...noteRange,
             className: first.isMine ? 'hl-anchor hl-mine' : 'hl-anchor',
             attrs: ` data-note-anchor="${first.id}"`,
             priority: 1,
@@ -243,16 +245,7 @@ const segHtml = (segments: Array<{ type: string; html?: string; text: string }>)
                         Copy
                       </button>
                     </figcaption>
-                    <pre class="code-body" data-code={block.code} data-highlighted={h.paper ? '1' : '0'}>
-                      {h.paper ? (
-                        <>
-                          <code class="theme-paper" set:html={h.paper} />
-                          {h.ink && <code class="theme-ink" set:html={h.ink} />}
-                        </>
-                      ) : (
-                        <code>{block.code}</code>
-                      )}
-                    </pre>
+                    <pre class="code-body" data-code={block.code} data-highlighted={h.paper ? '1' : '0'}>{h.paper ? <><code class="theme-paper" set:html={h.paper} />{h.ink && <code class="theme-ink" set:html={h.ink} />}</> : <code>{block.code}</code>}</pre>
                     {block.caption && <figcaption class="meta mt-2">{block.caption}</figcaption>}
                   </figure>
                   {run && (
@@ -353,6 +346,7 @@ const segHtml = (segments: Array<{ type: string; html?: string; text: string }>)
                     editedAt={note.editedAt}
                     isAuthor={note.isAuthor}
                     isMine={note.isMine}
+                    isPrivate={note.isPrivate}
                     isAccepted={note.isAccepted}
                     onOlderRevision={note.onOlderRevision}
                     anchorLost={note.resolved.status === 'lost'}

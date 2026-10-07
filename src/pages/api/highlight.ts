@@ -2,10 +2,13 @@ import type { APIRoute } from 'astro';
 import { z } from 'zod';
 import { getIdentity } from '../../lib/repo/auth';
 import { ANON_COOKIE } from '../../lib/prefs';
-import { highlightKeyFor, toggleHighlight } from '../../lib/repo/highlights';
+import { getPostHighlights, highlightKeyFor, toggleHighlight } from '../../lib/repo/highlights';
 import { getPostById } from '../../lib/repo/posts';
-import { blockInlineSource } from '../../lib/blocks';
+import { blockInlineSource, parseBody } from '../../lib/blocks';
 import { findQuoteRange } from '../../lib/inline-diff';
+import { readyDb } from '../../lib/db';
+import { postVersions } from '../../lib/db/schema';
+import { and, eq } from 'drizzle-orm';
 
 /**
  * Toggle a highlight. A form post so it works without JavaScript; the island
@@ -18,8 +21,9 @@ import { findQuoteRange } from '../../lib/inline-diff';
  */
 const schema = z.object({
   postId: z.string().min(1),
+  versionId: z.string().min(1).optional(),
   blockId: z.string().min(1),
-  text: z.string().max(600),
+  text: z.string().max(600).transform((text) => text.replace(/\s+/g, ' ').trim()).pipe(z.string().min(2)),
   returnTo: z.string().optional(),
 });
 
@@ -50,8 +54,10 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
   const identity = await getIdentity(cookies);
   const anonId = cookies.get(ANON_COOKIE)?.value ?? identity.anonId;
   if (!anonId) {
-    if (contentType.includes('application/json')) return new Response(null, { status: 204 });
-    return redirect(back, 303);
+    return new Response(JSON.stringify({ error: 'No reader session. Reload the article and try again.' }), {
+      status: 409,
+      headers: { 'content-type': 'application/json' },
+    });
   }
 
   /* Only keep a highlight that can be found again.
@@ -63,8 +69,21 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
    * the block before writing costs one row read and keeps every highlight
    * re-anchorable. */
   const post = await getPostById(parsed.data.postId);
-  const block = post?.blocks.find((b) => b.id === parsed.data.blockId);
-  if (!block || !findQuoteRange(blockInlineSource(block), parsed.data.text)) {
+  let doc = post?.blocks ?? [];
+  if (parsed.data.versionId) {
+    const database = await readyDb();
+    const [version] = await database.select({ body: postVersions.body }).from(postVersions)
+      .where(and(eq(postVersions.id, parsed.data.versionId), eq(postVersions.postId, parsed.data.postId))).limit(1);
+    if (!version) return new Response(JSON.stringify({ error: 'That version is not part of this post.' }), {
+      status: 400, headers: { 'content-type': 'application/json' },
+    });
+    doc = parseBody(version.body);
+  }
+  const block = doc.find((b) => b.id === parsed.data.blockId);
+  // A saved quote must remain removable even after an edit removes its anchor.
+  const saved = await getPostHighlights(parsed.data.postId, anonId, identity.userId);
+  const removing = saved.some((h) => h.blockId === parsed.data.blockId && h.text === parsed.data.text);
+  if (!removing && (!block || !findQuoteRange(blockInlineSource(block), parsed.data.text))) {
     if (contentType.includes('application/json')) {
       return new Response(JSON.stringify({ error: 'That selection is not part of the text.' }), {
         status: 400,
@@ -80,6 +99,7 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
     text: parsed.data.text || '',
     key: highlightKeyFor(identity.userId, anonId),
     userId: identity.userId,
+    anonId,
   });
 
   if (contentType.includes('application/json')) {

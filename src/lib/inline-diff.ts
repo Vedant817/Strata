@@ -110,17 +110,35 @@ export interface InlineRange {
  * rather than guessed at.
  */
 export function renderRanges(src: string, ranges: InlineRange[]): string {
-  const usable = ranges
-    .filter((r) => r.start < r.end)
-    .sort((a, b) => a.start - b.start || (a.priority ?? 1) - (b.priority ?? 1))
-    .filter((r, i, all) => i === 0 || r.start >= all[i - 1]!.end);
+  const usable: InlineRange[] = [];
+  for (const candidate of ranges.filter((r) => r.start < r.end)
+    .sort((a, b) => (a.priority ?? 1) - (b.priority ?? 1) || a.start - b.start)) {
+    if (usable.every((range) => candidate.end <= range.start || candidate.start >= range.end)) {
+      usable.push(candidate);
+    }
+  }
+  usable.sort((a, b) => a.start - b.start);
 
   if (usable.length === 0) return renderInline(src);
 
   const openTag = (r: InlineRange) => `<${r.tag ?? 'span'} class="${r.className}"${r.attrs ?? ''}>`;
   const closeTag = (r: InlineRange) => `</${r.tag ?? 'span'}>`;
 
-  const tokens = tokenizeInline(src);
+  const boundaries = [...new Set(usable.flatMap((range) => [range.start, range.end]))];
+  const tokens: Token[] = [];
+  let sourceAt = 0;
+  for (const token of tokenizeInline(src)) {
+    const endAt = sourceAt + token.text.length;
+    const cuts = token.key.startsWith('p')
+      ? boundaries.filter((at) => at > sourceAt && at < endAt).sort((a, b) => a - b) : [];
+    let previous = sourceAt;
+    for (const cut of [...cuts, endAt]) {
+      const text = token.text.slice(previous - sourceAt, cut - sourceAt);
+      tokens.push(cuts.length ? { ...token, text, html: escapeHtml(text) } : token);
+      previous = cut;
+    }
+    sourceAt = endAt;
+  }
   let offset = 0;
   let html = '';
   let next = 0;
@@ -159,33 +177,43 @@ export function renderRanges(src: string, ranges: InlineRange[]): string {
  * copy — and carrying an index map back to the source — finds the run without
  * ever slicing the wrong characters.
  */
-export function findQuoteRange(src: string, quote: string): { start: number; end: number } | null {
+export function findQuoteRange(src: string, quote: string, from = 0): { start: number; end: number } | null {
   const needle = quote.replace(/\s+/g, ' ').trim();
   if (needle.length < 2) return null;
 
   let folded = '';
-  const map: number[] = [];
+  const starts: number[] = [];
+  const ends: number[] = [];
   let pendingSpace = false;
-  for (let i = 0; i < src.length; i++) {
-    const ch = src[i]!;
-    if (/\s/.test(ch)) {
-      pendingSpace = folded.length > 0;
-      continue;
+  let sourceOffset = 0;
+  for (const token of tokenizeInline(src)) {
+    // Markup tokens are atomic in renderRanges: map their rendered characters
+    // back to the complete source token, preserving valid emphasis/code/links.
+    const rendered = decodeEntity(token.html.replace(/<[^>]*>/g, ''));
+    const atomic = rendered !== token.text;
+    for (let i = 0; i < rendered.length; i++) {
+      const ch = rendered[i]!;
+      const start = atomic ? sourceOffset : sourceOffset + i;
+      const end = atomic ? sourceOffset + token.text.length : start + 1;
+      if (/\s/.test(ch)) {
+        pendingSpace = folded.length > 0;
+        continue;
+      }
+      if (pendingSpace) {
+        folded += ' ';
+        starts.push(start);
+        ends.push(start);
+        pendingSpace = false;
+      }
+      folded += ch;
+      starts.push(start);
+      ends.push(end);
     }
-    if (pendingSpace) {
-      folded += ' ';
-      map.push(i);
-      pendingSpace = false;
-    }
-    folded += ch;
-    map.push(i);
+    sourceOffset += token.text.length;
   }
-  if (needle.length > folded.length) return null;
-
-  const at = folded.indexOf(needle);
+  const at = folded.indexOf(needle, from);
   if (at < 0) return null;
-  const endIdx = at + needle.length - 1;
-  return { start: map[at]!, end: map[endIdx]! + 1 };
+  return { start: starts[at]!, end: ends[at + needle.length - 1]! };
 }
 
 export interface InlineSegment {

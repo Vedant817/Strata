@@ -6,7 +6,7 @@
  *   npx tsx scripts/test-anchors.ts
  */
 
-import { makeAnchor, resolveAnchor, type Anchor } from '../src/lib/repo/annotations';
+import { makeAnchor, resolveAnchor, recoverLegacyAnchor, type Anchor } from '../src/lib/repo/annotations';
 
 let pass = 0;
 let fail = 0;
@@ -95,6 +95,20 @@ console.log('anchors');
 {
   const anchor = makeAnchor('b1', ORIGINAL, 0, 0);
   check('empty quote is lost, not a crash', resolveAnchor(anchor, ORIGINAL).status, 'lost');
+}
+
+{
+  const source = 'A learning mechanism implemented through `learn.py` incorporates **human-confirmed cases** into memory.';
+  const rendered = 'A learning mechanism implemented through learn.py incorporates human-confirmed cases into memory.';
+  const selected = 'ncorporates human-';
+  const start = rendered.indexOf(selected);
+  const legacy = makeAnchor('b1', source, start, start + selected.length);
+  check('legacy corruption initially cannot resolve', resolveAnchor(legacy, rendered).status, 'lost');
+  const recovered = recoverLegacyAnchor(legacy, source);
+  check('verified legacy anchor recovers intended rendered quote', recovered?.quote, selected);
+  check('recovery refuses edited original source', recoverLegacyAnchor(legacy, source + ' Changed.'), null);
+  check('recovery refuses mismatched quote/context', recoverLegacyAnchor({ ...legacy, prefix: 'wrong' }, source), null);
+  check('recovery leaves valid anchors intact', recoverLegacyAnchor(makeAnchor('b1', rendered, start, start + 17), rendered), null);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

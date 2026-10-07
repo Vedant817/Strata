@@ -63,6 +63,13 @@ export function renderInline(input: string): string {
   return out;
 }
 
+/** The actual text rendered by our inline parser, including literal code syntax. */
+export function renderedInlineText(input: string): string {
+  const entities: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" };
+  return renderInline(input).replace(/<[^>]*>/g, '')
+    .replace(/&(amp|lt|gt|quot|#39);/g, (_match, key: string) => entities[key]!);
+}
+
 export function slugify(input: string): string {
   return input
     .toLowerCase()

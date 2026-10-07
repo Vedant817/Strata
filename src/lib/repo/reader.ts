@@ -81,7 +81,7 @@ export async function getReaderMemory(anonId: string, userId: string | null) {
   }
 
   const noteWho = userId
-    ? or(eq(annotations.anonId, anonId), eq(annotations.authorId, userId))
+    ? or(and(isNull(annotations.authorId), eq(annotations.anonId, anonId)), eq(annotations.authorId, userId))
     : and(eq(annotations.anonId, anonId), isNull(annotations.authorId));
   const noteRows = await database
     .select({

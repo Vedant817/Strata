@@ -36,7 +36,7 @@ import { recommendAfterRead } from '../../lib/repo/recommend';
 import { PROVIDERS } from '../../lib/ai/providers';
 import { houseKeyFor, freeClaimCaveat } from '../../lib/ai/catalog';
 import { resolveKey } from '../../lib/repo/providerKeys';
-import { blockToPlainText } from '../../lib/blocks';
+import { blockToPlainText, parseBody } from '../../lib/blocks';
 import { resolvePrefs, DEPTH_COOKIE, ensureAnonId, type Depth } from '../../lib/prefs';
 import { minutesAtDepth } from '../../lib/blocks';
 import { diffStats } from '../../lib/diff';
@@ -56,7 +56,14 @@ const identity = await getIdentity(Astro.cookies);
 const prefs = resolvePrefs(Astro.cookies as never, anonId);
 const depth: Depth = prefs.depth;
 
-const doc = post.blocks;
+/** Resolve the selected revision before deriving its prose, reading time or anchors. */
+const requestedRev = Number(Astro.url.searchParams.get('rev') ?? '');
+const isViewingOld = Number.isFinite(requestedRev) && requestedRev > 0;
+const viewPromise = getRevisionView(post.id, isViewingOld ? requestedRev : undefined);
+const historicalView = isViewingOld ? await viewPromise : null;
+if (isViewingOld && !historicalView) return new Response(null, { status: 404, statusText: 'Not found' });
+const displayedVersion = historicalView?.current ?? post.version;
+const doc = historicalView ? parseBody(historicalView.current.body) : post.blocks;
 const hasUnderstand = doc.some((b) => b.layer === 'understand');
 const hasMaster = doc.some((b) => b.layer === 'master');
 const minutes = {
@@ -65,19 +72,13 @@ const minutes = {
   master: minutesAtDepth(doc, 'master'),
 };
 
-/** Revision view. `?rev=N` renders any historical version in place. A revision
- *  that does not exist is a bad link, not a crash — answer 404 honestly so it
- *  shows up in logs instead of silently rendering the current version. */
-const requestedRev = Number(Astro.url.searchParams.get('rev') ?? '');
-const isViewingOld = Number.isFinite(requestedRev) && requestedRev > 0;
-
 /** Marginalia, resolved against the text the reader is actually looking at. */
 const blockTexts = new Map(doc.map((b) => [b.id, blockToPlainText(b)]));
 
 // Telemetry must never block or fail the response.
 void (async () => {
   try {
-    await recordRead({ postId: post.id, versionId: post.version.id, anonId, userId: identity.userId });
+    await recordRead({ postId: post.id, versionId: displayedVersion.id, anonId, userId: identity.userId });
     await incrementViews(post.id);
   } catch (err) {
     console.error('[strata] read receipt failed', err);
@@ -126,7 +127,7 @@ const [
   neighbourhood,
   readerKeys,
 ] = await Promise.all([
-  getRevisionView(post.id, isViewingOld ? requestedRev : undefined),
+  viewPromise,
   getVersions(post.id),
   getLastReceipt(anonId, post.id),
   getAdjacent(post.id),
@@ -134,7 +135,7 @@ const [
   listAnnotations(post.id, blockTexts, {
     anonId,
     authorId: identity.userId,
-    currentVersionId: post.currentVersionId ?? '',
+    currentVersionId: displayedVersion.id,
   }),
   countParticipants(post.id),
   isSaved(memoryKeyFor(identity.userId, anonId), post.id),

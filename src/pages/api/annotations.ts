@@ -10,7 +10,7 @@ import {
 } from '../../lib/repo/annotations';
 import { notifyMentions } from '../../lib/repo/notifications';
 import { ANNOTATION_KINDS, type AnnotationKind } from '../../lib/db/schema';
-import { stripInline } from '../../lib/inline';
+import { renderedInlineText } from '../../lib/inline';
 
 const MAX_BODY = 4000;
 
@@ -104,9 +104,10 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   const blockText = await blockTextFor(postId, versionId, blockId);
   if (blockText === null) return bad('That block is not part of this version of the post.', 409);
 
+  const renderedText = renderedInlineText(blockText).replace(/\s+/g, ' ').trim();
   const resolved = resolveAnchor(
     { blockId, start: 0, end: 0, quote, prefix: prefixHint, suffix: suffixHint },
-    stripInline(blockText),
+    renderedText,
   );
   if (resolved.status === 'lost') {
     return bad(
@@ -115,7 +116,7 @@ export const POST: APIRoute = async ({ request, cookies }) => {
     );
   }
 
-  const anchor = makeAnchor(blockId, blockText, resolved.start, resolved.end);
+  const anchor = makeAnchor(blockId, renderedText, resolved.start, resolved.end);
 
   // Only the post's author may write into the author-note channel.
   if (kind === 'author_note' && !(await postOwns(identity.userId, postId))) {
@@ -139,14 +140,14 @@ export const POST: APIRoute = async ({ request, cookies }) => {
      Deliberately not awaited into the response path's failure modes: a reader
      writing a note must never lose the note because a mention could not be
      delivered, and a duplicate mention is deduped by a unique index anyway. */
-  await notifyMentions({
+  if (!created.row.isPrivate) await notifyMentions({
     body,
     postId,
     annotationId: created.row.id,
     fromUserId: identity.userId,
     fromAnonKey: identity.anonId,
     fromName: guestName || 'someone',
-  });
+  }).catch((err) => console.error('[strata] note mention failed:', err));
 
   return new Response(
     JSON.stringify({

@@ -110,6 +110,7 @@ export async function requestHandleClaim(input: {
   handle: string;
   email: string;
   anonId: string;
+  allowExisting?: boolean;
 }): Promise<ClaimResult> {
   const database = await readyDb();
   const handle = input.handle.trim().toLowerCase();
@@ -124,23 +125,28 @@ export async function requestHandleClaim(input: {
     return { ok: false, error: 'No browser session to attach these notes to.' };
   }
 
-  const taken = await database.select({ id: users.id }).from(users).where(eq(users.handle, handle)).limit(1);
+  const email = input.email.trim().toLowerCase();
+  const taken = await database.select({ id: users.id, email: users.email }).from(users).where(eq(users.handle, handle)).limit(1);
   if (taken.length > 0) {
-    return { ok: false, error: `The handle "${handle}" is already taken.` };
+    if (taken[0]!.email?.toLowerCase() !== email) {
+      return { ok: false, error: `The handle "${handle}" is already taken.` };
+    }
+    if (!input.allowExisting) {
+      return { ok: false, error: 'Email delivery must be configured to sign in to an existing handle.' };
+    }
   }
 
   const token = `${nanoid()}${nanoid()}`;
   const expiresAt = Date.now() + CLAIM_MINUTES * 60_000;
-  await database.insert(handleClaims).values({
-    id: nanoid(),
-    handle,
-    email: input.email.trim().toLowerCase(),
-    anonId: input.anonId,
-    token,
-    expiresAt,
-    createdAt: Date.now(),
+  await database.transaction(async (tx) => {
+    // A new request from this browser supersedes its pending links.
+    await tx.update(handleClaims).set({ redeemedAt: Date.now() })
+      .where(and(eq(handleClaims.anonId, input.anonId), isNull(handleClaims.redeemedAt)));
+    await tx.insert(handleClaims).values({
+      id: nanoid(), handle, email, anonId: input.anonId, token, expiresAt, createdAt: Date.now(),
+    });
   });
-  return { ok: true, token, expiresAt, existing: false };
+  return { ok: true, token, expiresAt, existing: taken.length > 0 };
 }
 
 export type RedeemResult =
@@ -165,11 +171,20 @@ export async function redeemHandleClaim(
   }
 
   const now = Date.now();
+  // Consume once atomically before creating any account or session.
+  const consumed = await database.update(handleClaims).set({ redeemedAt: now })
+    .where(and(eq(handleClaims.id, claim.id), isNull(handleClaims.redeemedAt), gt(handleClaims.expiresAt, now)))
+    .returning({ id: handleClaims.id });
+  if (!consumed.length) return { ok: false, error: 'That link has already been used, or has expired.' };
   const existing = await database
     .select()
     .from(users)
     .where(eq(users.handle, claim.handle))
     .limit(1);
+
+  if (existing[0] && existing[0].email?.toLowerCase() !== claim.email.toLowerCase()) {
+    return { ok: false, error: 'That handle was claimed by someone else. Request a different handle.' };
+  }
 
   let userId = existing[0]?.id;
   if (!userId) {
@@ -183,7 +198,12 @@ export async function redeemHandleClaim(
         bio: '',
         role: 'reader',
         createdAt: now,
-      });
+      }).onConflictDoNothing();
+      const [owner] = await database.select().from(users).where(eq(users.handle, claim.handle)).limit(1);
+      if (!owner || owner.email?.toLowerCase() !== claim.email.toLowerCase()) {
+        return { ok: false, error: 'That handle or email is already in use. Request a fresh link with your existing handle.' };
+      }
+      userId = owner.id;
     } catch {
       // Almost always a duplicate email: this inbox already has a handle, and
       // attaching a second handle to it would merge two identities that must

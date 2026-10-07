@@ -33,7 +33,7 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
      permanent overlay on a publication whose whole claim is that the prose is
      unobstructed. It now shows once, retires itself, and never returns. -->
 <p
-  class="pointer-events-none fixed bottom-3 left-3 z-40 hidden border border-rule bg-surface px-3 py-2 lg:block"
+  class="pointer-events-none fixed bottom-3 left-3 z-40 hidden border border-rule bg-surface px-3 py-2"
   data-marginalia-hint
   aria-hidden="true"
 >
@@ -45,7 +45,16 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
 <div class="affordance-group hidden" data-marginalia-affordance>
   <button type="button" class="affordance" data-marginalia-note>Leave a note →</button>
   <button type="button" class="affordance" data-marginalia-highlight aria-label="Highlight this for yourself">Highlight</button>
+  <button type="button" class="affordance" data-marginalia-close aria-label="Close" title="Close">✕</button>
 </div>
+<p class="fixed bottom-3 left-3 right-3 z-50 hidden border border-danger bg-surface px-3 py-2 text-[0.8125rem] text-danger" data-highlight-error role="alert"></p>
+
+<style>
+  /* The unlayered global toolbar rule overrides Tailwind's hidden utility. */
+  [data-marginalia-affordance].hidden {
+    display: none;
+  }
+</style>
 
 <script is:inline define:vars={{ postId, versionId, canWriteAuthorNote, signedInAs }}>
   (() => {
@@ -71,7 +80,7 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
     const retireHint = (forever) => {
       if (!hint) return;
       clearTimeout(hintTimer);
-      hint.classList.add('hidden');
+      hint.remove();
       if (!forever) return;
       try {
         localStorage.setItem(HINT_KEY, '1');
@@ -86,8 +95,8 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
       } catch {
         seen = false;
       }
-      if (seen) {
-        hint.classList.add('hidden');
+      if (seen || window.innerWidth < 1024) {
+        hint.remove();
       } else {
         hint.classList.remove('hidden');
         /* Retire it for good, on the timer as well as on use. Remembering only
@@ -103,23 +112,43 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
     let composer = null;
     let kind = 'comment';
     let scrollAtSelection = window.scrollY;
+    let pushedComposerState = false;
+    let highlightPending = false;
+    const highlightError = document.querySelector('[data-highlight-error]');
 
     const clear = () => {
       selection = null;
+      highlightError?.classList.add('hidden');
       affordance.classList.add('hidden');
       if (composer) {
         composer.remove();
         composer = null;
+        if (pushedComposerState) {
+          pushedComposerState = false;
+          if (history.state?.strataComposer) {
+            history.back();
+          }
+        }
       }
+      try {
+        const sel = window.getSelection();
+        if (sel && !sel.isCollapsed) sel.removeAllRanges();
+      } catch {}
       /* Do not put it back on dismiss — a hint that returns every time you look
          away is the overlay problem wearing a different hat. */
-      if (hint) hint.classList.add('hidden');
+      retireHint(true);
     };
 
     /* --- selection capture ------------------------------------------------ */
     function onSelect() {
+      if (composer) return;
+      // Every selection replaces the previous candidate, including invalid ones.
+      selection = null;
+      affordance.classList.add('hidden');
       const sel = window.getSelection();
-      if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
+      if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+        return;
+      }
       const text = sel.toString().replace(/\s+/g, ' ').trim();
       if (text.length < 3 || text.length > 600) return;
       const node = sel.anchorNode;
@@ -129,6 +158,8 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
       const type = block.getAttribute('data-block-type');
       if (!type || !['paragraph', 'quote', 'tldr', 'callout', 'list'].includes(type)) return;
       const range = sel.getRangeAt(0);
+      // A selection spanning blocks cannot be represented by one block ID.
+      if (!block.contains(range.startContainer) || !block.contains(range.endContainer)) return;
       const rect = range.getBoundingClientRect();
       if (rect.width === 0 && rect.height === 0) return;
 
@@ -139,14 +170,15 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
          not to add another one. Say so on the button instead of leaving them to
          discover that "Highlight" means "remove". */
       const existingMark = el?.closest('mark[data-reader-highlight]');
+      const removing = existingMark && existingMark.textContent.replace(/\s+/g, ' ').trim() === text;
       const highlightBtn = affordance.querySelector('[data-marginalia-highlight]');
       if (highlightBtn) {
-        highlightBtn.textContent = existingMark ? 'Remove highlight' : 'Highlight';
+        highlightBtn.textContent = removing ? 'Remove highlight' : 'Highlight';
         highlightBtn.setAttribute(
           'aria-label',
-          existingMark ? 'Remove this highlight' : 'Highlight this for yourself',
+          removing ? 'Remove this highlight' : 'Highlight this for yourself',
         );
-        highlightBtn.classList.toggle('is-removing', Boolean(existingMark));
+        highlightBtn.classList.toggle('is-removing', Boolean(removing));
       }
       selection = {
         blockId: block.getAttribute('data-block-id'),
@@ -171,7 +203,11 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
     function onDown(e) {
       const t = e.target;
       if (composer && composer.contains(t)) return;
-      if (t instanceof Element && t.closest('.affordance')) return;
+      if (t instanceof Element && t.closest('[data-marginalia-close]')) {
+        clear();
+        return;
+      }
+      if (t instanceof Element && (t.closest('.affordance') || t.closest('.affordance-group'))) return;
       if (t instanceof Element && t.closest('[data-note-anchor]')) return;
       clear();
     }
@@ -183,41 +219,47 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
       clear();
     }
     document.addEventListener('selectionchange', onSelect);
-    document.addEventListener('mousedown', onDown);
+    document.addEventListener('pointerdown', onDown);
     document.addEventListener('keydown', onKey);
     window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('popstate', () => {
+      if (composer) {
+        pushedComposerState = false;
+        clear();
+      }
+    });
 
     /* --- highlight --------------------------------------------------------- */
     async function highlightSelection() {
       const sel = selection;
-      if (!sel) return;
-      const range = sel.range;
+      if (!sel || highlightPending) return;
+      highlightPending = true;
+      const button = affordance.querySelector('[data-marginalia-highlight]');
+      button.disabled = true;
       clear();
       try {
         const res = await fetch('/api/highlight', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ postId, blockId: sel.blockId, text: sel.quote }),
+          body: JSON.stringify({ postId, versionId, blockId: sel.blockId, text: sel.quote }),
         });
-        if (!res.ok) return;
-        // Wrap the exact range the reader selected, so the mark lands on the
-        // words they chose and not the whole paragraph. Unwrapping on a second
-        // click keeps it a true toggle in place. A range that crosses element
-        // boundaries cannot be wrapped as one node; the reader's own list at the
-        // article foot still shows it.
-        if (range && range.startContainer.parentElement) {
-          const existing = range.startContainer.parentElement.closest('mark[data-reader-highlight]');
-          if (existing) {
-            existing.replaceWith(...Array.from(existing.childNodes));
-          } else if (!range.collapsed) {
-            const mark = document.createElement('mark');
-            mark.setAttribute('data-reader-highlight', '');
-            try {
-              range.surroundContents(mark);
-            } catch {}
-          }
+        const result = await res.json().catch(() => null);
+        if (!res.ok || result?.ok !== true || typeof result.highlighted !== 'boolean') {
+          throw new Error(result?.error ?? 'Could not save that highlight. Reload the article and try again.');
         }
-      } catch {}
+        // Re-render persisted state for either highlighted=true or false. This
+        // also updates the removal forms and preserves inline formatting when
+        // a quote crosses DOM nodes; guessing from the old range can invert it.
+        window.location.reload();
+      } catch (error) {
+        highlightError.textContent = error instanceof TypeError
+          ? 'Could not confirm that highlight. Check your connection, reload the article and try again.'
+          : error instanceof Error ? error.message : 'Could not save that highlight. Reload the article and try again.';
+        highlightError.classList.remove('hidden');
+      } finally {
+        highlightPending = false;
+        button.disabled = false;
+      }
     }
 
     /* --- composer ---------------------------------------------------------- */
@@ -251,16 +293,24 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
                 <input type="checkbox" class="h-3.5 w-3.5 accent-[var(--accent)]" data-private> Only I can see this
               </label>
             </div>
-            <button type="submit" class="shrink-0 border border-ink bg-ink px-3 py-1.5 text-[0.875rem] text-paper transition-colors hover:border-accent hover:bg-accent disabled:cursor-not-allowed disabled:border-rule disabled:bg-transparent disabled:text-ink-3">Post note</button>
+            <div class="flex items-center gap-2">
+              <button type="button" class="border border-rule px-3 py-1.5 text-[0.875rem] text-ink-2 hover:border-ink hover:text-ink" data-back>Back</button>
+              <button type="submit" class="shrink-0 border border-ink bg-ink px-3 py-1.5 text-[0.875rem] text-paper transition-colors hover:border-accent hover:bg-accent disabled:cursor-not-allowed disabled:border-rule disabled:bg-transparent disabled:text-ink-3">Post note</button>
+            </div>
           </div>
         </form>`;
       el.querySelector('[data-quote]').textContent = sel.quote;
       el.querySelector('[data-close]').addEventListener('click', clear);
+      el.querySelector('[data-back]').addEventListener('click', clear);
       document.body.appendChild(el);
       composer = el;
       selection = null;
       affordance.classList.add('hidden');
-      if (hint) hint.classList.add('hidden');
+      retireHint(true);
+      pushedComposerState = true;
+      try {
+        history.pushState({ strataComposer: true }, '');
+      } catch {}
 
       const kindsEl = el.querySelector('[data-kinds]');
       const kindHintEl = el.querySelector('[data-kind-hint]');
@@ -283,7 +333,7 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
         }
       };
       renderKinds();
-      kindHintEl.textContent = KINDS[0].hint;
+      kindHintEl.textContent = KINDS.find((k) => k.value === kind)?.hint ?? KINDS[0].hint;
 
       const textarea = el.querySelector('textarea');
       const submit = el.querySelector('button[type=submit]');
@@ -379,5 +429,9 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
       if (sel) openComposer(sel);
     });
     affordance.querySelector('[data-marginalia-highlight]').addEventListener('click', highlightSelection);
+    affordance.querySelector('[data-marginalia-close]')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      clear();
+    });
   })();
 </script>

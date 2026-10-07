@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, isNull, or, sql } from 'drizzle-orm';
 import { readyDb } from '../db';
 import { highlights, posts } from '../db/schema';
 import { nanoid } from '../ids';
@@ -19,39 +19,65 @@ export function highlightKeyFor(authorId: string | null, anonId: string): string
   return authorId ? `u:${authorId}` : `a:${anonId}`;
 }
 
+function ownedBy(key: string, userId: string | null) {
+  const anonymous = and(isNull(highlights.userId), eq(highlights.anonId, key));
+  return userId ? or(eq(highlights.userId, userId), anonymous) : anonymous;
+}
+
 export async function toggleHighlight(args: {
   postId: string;
   blockId: string;
   text: string;
   key: string;
   userId: string | null;
+  anonId?: string;
 }): Promise<boolean> {
   const database = await readyDb();
-  const existing = await database
-    .select({ id: highlights.id })
-    .from(highlights)
-    .where(
-      and(
-        eq(highlights.postId, args.postId),
-        eq(highlights.blockId, args.blockId),
-        sql`(${highlights.userId} = ${args.userId} or ${highlights.anonId} = ${args.key})`,
-      ),
-    )
-    .limit(1);
+  const text = args.text.replace(/\s+/g, ' ').trim().slice(0, 600);
+  const match = and(
+    eq(highlights.postId, args.postId),
+    eq(highlights.blockId, args.blockId),
+    eq(highlights.text, text),
+    ownedBy(args.anonId ? `a:${args.anonId}` : args.key, args.userId),
+  );
+  // One write transaction serializes competing toggles of the same quote.
+  const toggle = () => database.transaction(async (tx) => {
+    const existing = await tx
+      .select({ id: highlights.id })
+      .from(highlights)
+      .where(match)
+      .limit(1);
 
-  if (existing.length > 0) {
-    await database.delete(highlights).where(eq(highlights.id, existing[0]!.id));
-    return false;
-  }
-  await database.insert(highlights).values({
-    id: nanoid(),
-    postId: args.postId,
-    blockId: args.blockId,
-    userId: args.userId,
-    anonId: args.key,
-    text: args.text.replace(/\s+/g, ' ').trim().slice(0, 600),
+    if (existing.length > 0) {
+      // Remove legacy duplicates of this quote too, without touching other spans.
+      await tx.delete(highlights).where(match);
+      return false;
+    }
+    await tx.insert(highlights).values({
+      id: nanoid(),
+      postId: args.postId,
+      blockId: args.blockId,
+      userId: args.userId,
+      anonId: args.key,
+      text,
+    });
+    return true;
   });
-  return true;
+  // Local libsql reports a busy writer immediately rather than waiting for the
+  // other transaction. Retry only lock contention, with a short bounded wait.
+  for (let attempt = 0; ; attempt++) {
+    try { return await toggle(); }
+    catch (error) {
+      let cause: unknown = error;
+      let busy = false;
+      while (cause && typeof cause === 'object') {
+        if ('code' in cause && cause.code === 'SQLITE_BUSY') { busy = true; break; }
+        cause = 'cause' in cause ? cause.cause : null;
+      }
+      if (!busy || attempt >= 3) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 25 * (attempt + 1)));
+    }
+  }
 }
 
 export interface Hotspot {
@@ -91,9 +117,7 @@ export async function getPostHighlights(
 ): Promise<{ blockId: string; text: string }[]> {
   const database = await readyDb();
   const key = `a:${anonId}`;
-  const who = userId
-    ? sql`(${highlights.userId} = ${userId} or ${highlights.anonId} = ${key})`
-    : sql`${highlights.anonId} = ${key}`;
+  const who = ownedBy(key, userId);
   return database
     .select({ blockId: highlights.blockId, text: highlights.text })
     .from(highlights)
@@ -119,9 +143,7 @@ export async function getMyHighlights(
 ): Promise<ReaderHighlight[]> {
   const database = await readyDb();
   const key = `a:${anonId}`;
-  const who = userId
-    ? sql`(${highlights.userId} = ${userId} or ${highlights.anonId} = ${key})`
-    : sql`${highlights.anonId} = ${key}`;
+  const who = ownedBy(key, userId);
   return database
     .select({
       postId: highlights.postId,

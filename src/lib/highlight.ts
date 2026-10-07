@@ -1,4 +1,5 @@
 import { createHighlighter, type Highlighter } from 'shiki';
+import { createJavaScriptRegexEngine } from 'shiki/engine/javascript';
 
 /**
  * Server-side syntax highlighting for code blocks.
@@ -92,18 +93,18 @@ const PAPER = {
     'editor.foreground': '#1a1917',
   },
   settings: [
-    { scope: ['comment', 'punctuation.definition.comment'], settings: { foreground: '6b675e', fontStyle: 'italic' } },
-    { scope: ['string', 'string.quoted', 'constant.other.symbol'], settings: { foreground: '2f6b3d' } },
-    { scope: ['constant.numeric', 'constant.language'], settings: { foreground: '9a4a1f' } },
-    { scope: ['keyword', 'storage', 'storage.type', 'keyword.control'], settings: { foreground: '8a3a2a' } },
-    { scope: ['entity.name.function', 'support.function', 'meta.function-call'], settings: { foreground: '1f5673' } },
-    { scope: ['entity.name.type', 'support.type', 'support.class'], settings: { foreground: '6b4a9c' } },
-    { scope: ['variable', 'variable.parameter'], settings: { foreground: '1a1917' } },
-    { scope: ['entity.name.tag', 'meta.tag'], settings: { foreground: '8a3a2a' } },
-    { scope: ['entity.other.attribute-name'], settings: { foreground: '9a4a1f' } },
-    { scope: ['punctuation', 'meta.brace'], settings: { foreground: '6b675e' } },
-    { scope: ['keyword.operator'], settings: { foreground: '6b4a9c' } },
-    { scope: ['markup.heading'], settings: { foreground: '1f5673', fontStyle: 'bold' } },
+    { scope: ['comment', 'punctuation.definition.comment'], settings: { foreground: '#6b675e', fontStyle: 'italic' } },
+    { scope: ['string', 'string.quoted', 'constant.other.symbol'], settings: { foreground: '#2f6b3d' } },
+    { scope: ['constant.numeric', 'constant.language'], settings: { foreground: '#9a4a1f' } },
+    { scope: ['keyword', 'storage', 'storage.type', 'keyword.control'], settings: { foreground: '#8a3a2a' } },
+    { scope: ['entity.name.function', 'support.function', 'meta.function-call'], settings: { foreground: '#1f5673' } },
+    { scope: ['entity.name.type', 'support.type', 'support.class'], settings: { foreground: '#6b4a9c' } },
+    { scope: ['variable', 'variable.parameter'], settings: { foreground: '#1a1917' } },
+    { scope: ['entity.name.tag', 'meta.tag'], settings: { foreground: '#8a3a2a' } },
+    { scope: ['entity.other.attribute-name'], settings: { foreground: '#9a4a1f' } },
+    { scope: ['punctuation', 'meta.brace'], settings: { foreground: '#6b675e' } },
+    { scope: ['keyword.operator'], settings: { foreground: '#6b4a9c' } },
+    { scope: ['markup.heading'], settings: { foreground: '#1f5673', fontStyle: 'bold' } },
   ],
 };
 
@@ -115,18 +116,18 @@ const INK = {
     'editor.foreground': '#e8e4dc',
   },
   settings: [
-    { scope: ['comment', 'punctuation.definition.comment'], settings: { foreground: '8b857a', fontStyle: 'italic' } },
-    { scope: ['string', 'string.quoted', 'constant.other.symbol'], settings: { foreground: '8fbf9f' } },
-    { scope: ['constant.numeric', 'constant.language'], settings: { foreground: 'e0a06a' } },
-    { scope: ['keyword', 'storage', 'storage.type', 'keyword.control'], settings: { foreground: 'e08a75' } },
-    { scope: ['entity.name.function', 'support.function', 'meta.function-call'], settings: { foreground: '7fb8d4' } },
-    { scope: ['entity.name.type', 'support.type', 'support.class'], settings: { foreground: 'bda6e0' } },
-    { scope: ['variable', 'variable.parameter'], settings: { foreground: 'e8e4dc' } },
-    { scope: ['entity.name.tag', 'meta.tag'], settings: { foreground: 'e08a75' } },
-    { scope: ['entity.other.attribute-name'], settings: { foreground: 'e0a06a' } },
-    { scope: ['punctuation', 'meta.brace'], settings: { foreground: '8b857a' } },
-    { scope: ['keyword.operator'], settings: { foreground: 'bda6e0' } },
-    { scope: ['markup.heading'], settings: { foreground: '7fb8d4', fontStyle: 'bold' } },
+    { scope: ['comment', 'punctuation.definition.comment'], settings: { foreground: '#8b857a', fontStyle: 'italic' } },
+    { scope: ['string', 'string.quoted', 'constant.other.symbol'], settings: { foreground: '#8fbf9f' } },
+    { scope: ['constant.numeric', 'constant.language'], settings: { foreground: '#e0a06a' } },
+    { scope: ['keyword', 'storage', 'storage.type', 'keyword.control'], settings: { foreground: '#e08a75' } },
+    { scope: ['entity.name.function', 'support.function', 'meta.function-call'], settings: { foreground: '#7fb8d4' } },
+    { scope: ['entity.name.type', 'support.type', 'support.class'], settings: { foreground: '#bda6e0' } },
+    { scope: ['variable', 'variable.parameter'], settings: { foreground: '#e8e4dc' } },
+    { scope: ['entity.name.tag', 'meta.tag'], settings: { foreground: '#e08a75' } },
+    { scope: ['entity.other.attribute-name'], settings: { foreground: '#e0a06a' } },
+    { scope: ['punctuation', 'meta.brace'], settings: { foreground: '#8b857a' } },
+    { scope: ['keyword.operator'], settings: { foreground: '#bda6e0' } },
+    { scope: ['markup.heading'], settings: { foreground: '#7fb8d4', fontStyle: 'bold' } },
   ],
 };
 
@@ -139,47 +140,41 @@ const INK = {
  * dev server dies mid-request — which looks exactly like a bug in the renderer.
  * On globalThis it survives reloads and is created once per process.
  */
-const HOLDER = globalThis as unknown as { __strataHighlighter?: Promise<Highlighter> };
+const HOLDER = globalThis as unknown as {
+  __strataHighlighterV2?: Promise<Highlighter>;
+  __strataLanguageLoadsV2?: Map<string, Promise<void>>;
+};
 
 function getHighlighter(): Promise<Highlighter> {
-  HOLDER.__strataHighlighter ??= createHighlighter({
+  HOLDER.__strataHighlighterV2 ??= createHighlighter({
     themes: [PAPER, INK],
-    langs: [
-      'text',
-      'typescript',
-      'javascript',
-      'jsx',
-      'tsx',
-      'python',
-      'rust',
-      'go',
-      'java',
-      'kotlin',
-      'swift',
-      'csharp',
-      'cpp',
-      'ruby',
-      'php',
-      'sql',
-      'bash',
-      'json',
-      'yaml',
-      'toml',
-      'html',
-      'css',
-      'xml',
-      'markdown',
-      'docker',
-      'graphql',
-      'diff',
-    ],
+    langs: [],
+    engine: createJavaScriptRegexEngine(),
   }).catch((err) => {
-    // A rejected singleton would be cached forever and break every later
-    // render, so clear it and let the next call retry.
-    HOLDER.__strataHighlighter = undefined;
+    HOLDER.__strataHighlighterV2 = undefined;
+    HOLDER.__strataLanguageLoadsV2 = undefined;
     throw err;
   });
-  return HOLDER.__strataHighlighter;
+  return HOLDER.__strataHighlighterV2;
+}
+
+/** Load only the grammars this document uses, deduplicating concurrent renders. */
+export async function preloadCodeLanguages(rawLanguages: Array<string | undefined>): Promise<void> {
+  const languages = [...new Set(rawLanguages.map(normaliseLang))]
+    .filter((lang) => lang !== 'text' && CODE_LANGUAGES.some((item) => item.value === lang));
+  if (!languages.length) return;
+  const hl = await getHighlighter();
+  const loads = HOLDER.__strataLanguageLoadsV2 ??= new Map();
+  await Promise.all(languages.map((lang) => {
+    if (hl.getLoadedLanguages().includes(lang)) return;
+    let loading = loads.get(lang);
+    if (!loading) {
+      loading = hl.loadLanguage(lang as Parameters<Highlighter['loadLanguage']>[0])
+        .catch((err) => { loads.delete(lang); throw err; });
+      loads.set(lang, loading);
+    }
+    return loading;
+  }));
 }
 
 function escapeHtml(s: string): string {
@@ -222,6 +217,10 @@ export async function highlightCode(
   const lang = normaliseLang(rawLang);
   const plain = escapeHtml(code);
   try {
+    if (lang === 'text' || !CODE_LANGUAGES.some((item) => item.value === lang)) {
+      return { paper: plain, ink: plain, lang: 'text', plain };
+    }
+    await preloadCodeLanguages([lang]);
     const hl = await getHighlighter();
     if (!hl.getLoadedLanguages().includes(lang)) {
       return { paper: plain, ink: plain, lang: 'text', plain };

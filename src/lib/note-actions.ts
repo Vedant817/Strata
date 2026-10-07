@@ -114,7 +114,7 @@ export async function applyNoteAction(
   switch (input.action) {
     case 'react': {
       const note = await getAnnotation(input.noteId);
-      if (!note || note.status !== 'visible') {
+      if (!note || note.status !== 'visible' || note.isPrivate) {
         return { ok: false, message: 'That note is gone.' };
       }
       await toggleReaction(input.noteId, voterKeyFor(identity.userId, anonId), input.kind);
@@ -171,6 +171,9 @@ export async function applyNoteAction(
         return { ok: false, message: 'Only the author of this post can accept a note.' };
       }
       const note = await getAnnotation(input.noteId);
+      if (!note || note.postId !== input.postId || note.isPrivate) {
+        return { ok: false, message: 'That note is not public on this post.' };
+      }
       if (note?.authorId && note.authorId === identity.userId) {
         return { ok: false, message: 'You cannot accept your own note.' };
       }
@@ -192,6 +195,8 @@ export async function applyNoteAction(
     }
 
     case 'report': {
+      const note = await getAnnotation(input.noteId);
+      if (!note || note.isPrivate) return { ok: false, message: 'That note is not public.' };
       const result = await reportAnnotation(
         input.noteId,
         voterKeyFor(identity.userId, anonId),

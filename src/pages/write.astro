@@ -177,6 +177,7 @@ const claimPath = activeToken ? `/claim/${activeToken}` : null;
                   )}
                 </>
               )}
+
             </div>
           ) : (
             <>
@@ -193,7 +194,7 @@ const claimPath = activeToken ? `/claim/${activeToken}` : null;
 
               <form method="post" action="/api/claim" class="mt-5 border border-rule p-4">
                 <input type="hidden" name="anon" value={anonId} />
-                <p class="meta mb-2">Claim a handle</p>
+                <p class="meta mb-2">Claim a handle or sign in</p>
                 <div class="grid gap-3 sm:grid-cols-2">
                   <label class="block">
                     <span class="meta">Handle</span>
@@ -218,7 +219,7 @@ const claimPath = activeToken ? `/claim/${activeToken}` : null;
                 </div>
                 <p class="mt-2 text-[0.75rem] leading-snug text-ink-3">
                   3 to 24 characters: letters, numbers, dash or underscore. The email is only used to
-                  send the claim link; it is not published anywhere.
+                  send the claim link; it is not published anywhere. To sign in again, use your existing handle and email.
                 </p>
                 <button
                   type="submit"
