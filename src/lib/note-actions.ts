@@ -4,6 +4,7 @@ import { and, eq } from 'drizzle-orm';
 import { readyDb } from './db';
 import { posts } from './db/schema';
 import { getIdentity } from './repo/auth';
+import { canReadPost, getPostById } from './repo/posts';
 import {
   acceptAnnotation,
   deleteAnnotation,
@@ -112,6 +113,15 @@ export async function applyNoteAction(
   const identity = await getIdentity(cookies);
   const anonId = cookies.get(ANON_COOKIE)?.value ?? identity.anonId;
   if (!anonId) return { ok: false, message: 'No reader session on this browser.' };
+  const noteId = input.action === 'reply' ? input.parentId : input.noteId;
+  const target = await getAnnotation(noteId);
+  if (target?.postId) {
+    const post = await getPostById(target.postId);
+    if (!post || !canReadPost(post, identity.userId)) return { ok: false, message: 'That note is not available.' };
+    if ((post.visibility === 'private' || post.publishedAt === null) && ['react', 'reply', 'accept', 'report'].includes(input.action)) {
+      return { ok: false, message: 'Public participation is unavailable on this post.' };
+    }
+  }
 
   switch (input.action) {
     case 'react': {

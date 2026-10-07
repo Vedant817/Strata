@@ -35,7 +35,7 @@ export const GET: APIRoute = async () => {
     .from(posts)
     .innerJoin(users, eq(posts.authorId, users.id))
     .leftJoin(topics, eq(posts.topicId, topics.id))
-    .where(and(eq(posts.visibility, 'public')))
+    .where(and(eq(posts.visibility, 'public'), sql`${posts.publishedAt} is not null`))
     .orderBy(posts.publishedAt);
 
   const payload = {

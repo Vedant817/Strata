@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { getIdentity } from '../../lib/repo/auth';
 import { ANON_COOKIE } from '../../lib/prefs';
 import { getPostHighlights, highlightKeyFor, toggleHighlight } from '../../lib/repo/highlights';
-import { getPostById } from '../../lib/repo/posts';
+import { canReadPost, getPostById } from '../../lib/repo/posts';
 import { blockInlineSource, parseBody } from '../../lib/blocks';
 import { findQuoteRange } from '../../lib/inline-diff';
 import { readyDb } from '../../lib/db';
@@ -69,6 +69,9 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
    * the block before writing costs one row read and keeps every highlight
    * re-anchorable. */
   const post = await getPostById(parsed.data.postId);
+  if (!post || !canReadPost(post, identity.userId)) return new Response(JSON.stringify({ error: 'That post is not available.' }), {
+    status: 404, headers: { 'content-type': 'application/json' },
+  });
   let doc = post?.blocks ?? [];
   if (parsed.data.versionId) {
     const database = await readyDb();

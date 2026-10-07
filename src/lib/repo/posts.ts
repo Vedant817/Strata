@@ -47,6 +47,11 @@ export interface PostWithBody extends PostWithMeta {
   blocks: Block[];
 }
 
+/** Published unlisted links are readable; private posts and drafts require their author. */
+export function canReadPost(post: { publishedAt: number | null; visibility: string; authorId: string }, userId: string | null): boolean {
+  return post.authorId === userId || (post.publishedAt !== null && post.visibility !== 'private');
+}
+
 const annotationTotal = sql<number>`(
   select count(*) from ${annotations}
   where ${annotations.postId} = ${posts.id}

@@ -25,7 +25,8 @@
  */
 
 import { defineMiddleware } from 'astro:middleware';
-import { SESSION_COOKIE } from './lib/repo/auth';
+import { getIdentity, SESSION_COOKIE } from './lib/repo/auth';
+import { canReadPost, getPostBySlug } from './lib/repo/posts';
 import { touchSession } from './lib/repo/device-sessions';
 import { compressResponse } from './lib/compress';
 
@@ -59,6 +60,17 @@ function isPublic(pathname: string): boolean {
 }
 
 export const onRequest = defineMiddleware(async (context, next) => {
+  // Apply one gate to articles, historical views, mention feeds, and share cards.
+  // Cards are publicly cached, so they never preview private or unpublished content.
+  if (context.url.pathname.startsWith('/w/') || context.url.pathname.startsWith('/og/')) {
+    const slug = context.params.slug;
+    const post = slug ? await getPostBySlug(slug) : null;
+    const isCard = context.url.pathname.startsWith('/og/');
+    const userId = isCard ? null : (await getIdentity(context.cookies)).userId;
+    if (!post || !canReadPost(post, userId)) {
+      return new Response(null, { status: 404, headers: { 'cache-control': 'private, no-store' } });
+    }
+  }
   /* Record which device a session belongs to. Here rather than in
      `getIdentity` because that function only ever sees cookies — the
      user-agent lives on the request. Throttled to once per session per ten

@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import { readyDb } from '../db';
 import {
   annotations,
@@ -14,6 +14,7 @@ import {
 import type { Post } from '../db/schema';
 import { nanoid } from '../ids';
 import { canEdit as canEditList, isListCollaborator } from './collaborators';
+import { canReadPost } from './posts';
 
 const versionCount = sql<number>`(select count(*) from post_versions where post_versions.post_id = ${posts.id})`;
 const annotationTotal = sql<number>`(
@@ -71,7 +72,7 @@ export async function listAll(options: { includeSeedlings?: boolean } = {}) {  c
     .from(posts)
     .innerJoin(users, eq(posts.authorId, users.id))
     .leftJoin(topics, eq(posts.topicId, topics.id))
-    .where(and(inArray(posts.status, [...statuses]), eq(posts.visibility, 'public')))
+    .where(and(inArray(posts.status, [...statuses]), eq(posts.visibility, 'public'), sql`${posts.publishedAt} is not null`))
     .orderBy(desc(posts.publishedAt));
 }
 
@@ -85,7 +86,7 @@ export async function listTopics() {
       blurb: topics.blurb,
       total: sql<number>`(
         select count(*) from posts
-        where posts.topic_id = "topics"."id" and posts.visibility = 'public'
+        where posts.topic_id = "topics"."id" and posts.visibility = 'public' and posts.published_at is not null
       )`,
     })
     .from(topics)
@@ -106,7 +107,7 @@ export async function listAuthors() {
       // a `posts` in scope. SQLite refuses to guess.
       total: sql<number>`(
         select count(*) from posts
-        where posts.author_id = "users"."id" and posts.visibility = 'public'
+        where posts.author_id = "users"."id" and posts.visibility = 'public' and posts.published_at is not null
       )`,
       revisions: sql<number>`(
         select count(*) from post_versions pv
@@ -189,7 +190,7 @@ export async function listReadingLists(): Promise<ListWithItems[]> {
       .from(readingListItems)
       .innerJoin(posts, eq(readingListItems.postId, posts.id))
       .innerJoin(users, eq(posts.authorId, users.id))
-      .where(eq(readingListItems.listId, list.id))
+      .where(and(eq(readingListItems.listId, list.id), eq(posts.visibility, 'public'), sql`${posts.publishedAt} is not null`))
       .orderBy(readingListItems.ordinal);
 
     const items = rows.map((r) => ({
@@ -270,7 +271,10 @@ export async function listReadingLists(): Promise<ListWithItems[]> {
     .from(readingListItems)
     .innerJoin(posts, eq(readingListItems.postId, posts.id))
     .innerJoin(users, eq(posts.authorId, users.id))
-    .where(eq(readingListItems.listId, row.id))
+    .where(and(eq(readingListItems.listId, row.id), or(
+      and(eq(posts.visibility, 'public'), sql`${posts.publishedAt} is not null`),
+      viewerUserId ? eq(posts.authorId, viewerUserId) : sql`0`,
+    )))
     .orderBy(readingListItems.ordinal);
 
   return {
@@ -346,7 +350,7 @@ export async function getGraph(): Promise<{ nodes: GraphNode[]; edges: GraphEdge
     })
     .from(posts)
     .innerJoin(users, eq(posts.authorId, users.id))
-    .where(eq(posts.visibility, 'public'))
+    .where(and(eq(posts.visibility, 'public'), sql`${posts.publishedAt} is not null`))
     .orderBy(asc(posts.publishedAt));
 
   const linkRows = await database.select().from(postLinks);
@@ -447,7 +451,7 @@ export async function getStatusCounts() {
   const rows = await database
     .select({ status: posts.status, n: count() })
     .from(posts)
-    .where(eq(posts.visibility, 'public'))
+    .where(and(eq(posts.visibility, 'public'), sql`${posts.publishedAt} is not null`))
     .groupBy(posts.status);
   const out: Record<string, number> = { seedling: 0, budding: 0, evergreen: 0, archived: 0 };
   for (const r of rows) out[r.status] = r.n;
@@ -576,11 +580,12 @@ export async function addListItem(
     return { ok: false, error: 'You do not have edit access to that list.' };
   }
   const [post] = await database
-    .select({ id: posts.id })
+    .select({ id: posts.id, authorId: posts.authorId, visibility: posts.visibility, publishedAt: posts.publishedAt })
     .from(posts)
     .where(eq(posts.id, postId))
     .limit(1);
   if (!post) return { ok: false, error: 'That post does not exist.' };
+  if (!canReadPost(post, viewerUserId)) return { ok: false, error: 'That post is not available.' };
   const existing = await database
     .select({ id: readingListItems.id })
     .from(readingListItems)

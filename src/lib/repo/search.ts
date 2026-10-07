@@ -1,4 +1,4 @@
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { readyDb } from '../db';
 import { posts, postVersions } from '../db/schema';
 import { blockToPlainText, parseBody } from '../blocks';
@@ -87,7 +87,7 @@ export async function rebuildSearchIndex(): Promise<number> {
     })
     .from(posts)
     .innerJoin(postVersions, eq(posts.currentVersionId, postVersions.id))
-    .where(eq(posts.visibility, 'public'));
+    .where(and(eq(posts.visibility, 'public'), sql`${posts.publishedAt} is not null`));
 
   await database.run(sql`DELETE FROM post_fts`);
   await database.run(sql`DELETE FROM block_fts`);

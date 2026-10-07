@@ -3,6 +3,7 @@ import { and, eq } from 'drizzle-orm';
 import { readyDb } from '../../lib/db';
 import { blocks, postVersions, posts } from '../../lib/db/schema';
 import { getIdentity } from '../../lib/repo/auth';
+import { canReadPost, getPostById } from '../../lib/repo/posts';
 import {
   createAnnotation,
   makeAnchor,
@@ -93,6 +94,8 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   if (quote.length > 600) return bad('That selection is too long. Anchor a sentence, not a section.');
 
   const identity = await getIdentity(cookies);
+  const post = await getPostById(postId);
+  if (!post || !canReadPost(post, identity.userId)) return bad('That post is not available.', 404);
   if (!identity.anonId) return bad('No reader session.', 409);
 
   // Resolve against this post's actual block text. This also proves the block
@@ -133,7 +136,7 @@ export const POST: APIRoute = async ({ request, cookies }) => {
     anonId: identity.anonId,
     authorId: identity.userId,
     guestName: guestName || null,
-    isPrivate: payload.isPrivate === true,
+    isPrivate: payload.isPrivate === true || post.visibility === 'private' || post.publishedAt === null,
   });
 
   /* Mentions only after the note exists, so the notification can point at it.
