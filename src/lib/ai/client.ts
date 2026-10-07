@@ -66,7 +66,7 @@ async function callOpenAI(
           ? {
               // OpenRouter attributes traffic to a site for its dashboard; free
               // models are unavailable without this header.
-              'HTTP-Referer': 'https://strata.pub',
+              'HTTP-Referer': process.env.SITE_URL ?? 'https://strata.pub',
               'X-Title': 'Strata',
             }
           : {}),

@@ -22,7 +22,7 @@ export const ACTIVITY_JSON = 'application/activity+json; charset=utf-8';
 export function siteOrigin(url: URL, request?: Request): string {
   // Prefer the configured site so ids stay stable behind a preview hostname —
   // a moving actor id makes every remote server re-follow.
-  const configured = import.meta.env.SITE_URL as string | undefined;
+  const configured = (import.meta.env.SITE_URL as string | undefined) ?? process.env.SITE_URL;
   if (configured) return new URL(configured).origin;
   if (request) {
     const host = request.headers.get('host');

@@ -45,7 +45,7 @@ export const POST: APIRoute = async ({ request, cookies }) => {
     return new Response('Bad target', { status: 400 });
   }
 
-  const site = import.meta.env.SITE_URL as string | undefined;
+  const site = (import.meta.env.SITE_URL as string | undefined) ?? process.env.SITE_URL;
   const allowed = [site, request.headers.get('host') ? `${new URL(request.url).protocol}//${request.headers.get('host')}` : '']
     .filter(Boolean)
     .map((v) => new URL(v as string).host);

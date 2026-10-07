@@ -9,8 +9,8 @@
  * business invoking them. Claim tokens are single-use, and a crawler following
  * `/claim/<token>` in a preview would burn the reader's link before they saw it.
  */
-export function GET(context: { site?: URL }) {
-  const site = context.site ?? new URL('http://localhost:4321');
+export function GET(context: { site?: URL; url?: URL }) {
+  const site = process.env.SITE_URL ?? context.site ?? context.url?.origin ?? 'http://localhost:4321';
   const body = [
     'User-agent: *',
     'Allow: /',

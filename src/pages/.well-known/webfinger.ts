@@ -24,7 +24,7 @@ function json(body: unknown, status: number): Response {
  * hostname. A moving actor id makes every remote server re-follow.
  */
 function siteOrigin(url: URL): string {
-  const configured = import.meta.env.SITE_URL as string | undefined;
+  const configured = (import.meta.env.SITE_URL as string | undefined) ?? process.env.SITE_URL;
   if (configured) return new URL(configured).origin;
   return url.origin;
 }
