@@ -1,0 +1,198 @@
+{
+  "sourceHasNewline": true,
+  "checks": [
+    {
+      "label": "account 0 claimed through browser",
+      "passed": true
+    },
+    {
+      "label": "account 1 claimed through browser",
+      "passed": true
+    },
+    {
+      "label": "composer creates private note",
+      "passed": true,
+      "detail": {
+        "selection": {
+          "raw": "Every team I have joined has had a cache, and every team has eventually been surpri",
+          "normalized": "Every team I have joined has had a cache, and every team has eventually been surpri",
+          "lines": 2
+        },
+        "json": {
+          "id": "4062gszedp0akn",
+          "createdAt": 1791359462560,
+          "duplicate": false,
+          "anchor": {
+            "start": 0,
+            "end": 83
+          }
+        }
+      }
+    },
+    {
+      "label": "owner private note persists in article after reload",
+      "passed": true
+    },
+    {
+      "label": "owner private note persists in reading memory",
+      "passed": true
+    },
+    {
+      "label": "composer creates public note",
+      "passed": true,
+      "detail": {
+        "selection": {
+          "raw": "Every team I have joined has had a cache, and every team has eventually been surpri",
+          "normalized": "Every team I have joined has had a cache, and every team has eventually been surpri",
+          "lines": 2
+        },
+        "json": {
+          "id": "59funokus7sfj4",
+          "createdAt": 1791359464422,
+          "duplicate": false,
+          "anchor": {
+            "start": 0,
+            "end": 83
+          }
+        }
+      }
+    },
+    {
+      "label": "owner public note persists after reload",
+      "passed": true
+    },
+    {
+      "label": "composer creates public note",
+      "passed": true,
+      "detail": {
+        "selection": {
+          "raw": "Every team I have joined has had a cache, and every team has eventually been surpri",
+          "normalized": "Every team I have joined has had a cache, and every team has eventually been surpri",
+          "lines": 2
+        },
+        "json": {
+          "id": "p13inajpwd6dab",
+          "createdAt": 1791359465969,
+          "duplicate": false,
+          "anchor": {
+            "start": 0,
+            "end": 83
+          }
+        }
+      }
+    },
+    {
+      "label": "multiline source note retains anchor after reload",
+      "passed": true,
+      "detail": {
+        "quote": [
+          "Every team I have joined has had a cache, and every team has eventually been surprised"
+        ]
+      }
+    },
+    {
+      "label": "browser creates highlight",
+      "passed": true
+    },
+    {
+      "label": "owner highlight painted after reload",
+      "passed": true
+    },
+    {
+      "label": "second account sees public note",
+      "passed": true
+    },
+    {
+      "label": "second account cannot see private note or body",
+      "passed": true
+    },
+    {
+      "label": "second account cannot see owner highlight",
+      "passed": true
+    },
+    {
+      "label": "second account reading memory excludes private note",
+      "passed": true
+    },
+    {
+      "label": "no browser page errors",
+      "passed": true,
+      "detail": []
+    }
+  ],
+  "requests": [
+    {
+      "status": 201,
+      "body": "QA browser private muxt63hm: owner only.",
+      "payload": {
+        "postId": "p_cache-invali",
+        "versionId": "3941mqy4kwfujd",
+        "blockId": "b_p_2",
+        "quote": "Every team I have joined has had a cache, and every team has eventually been surpri",
+        "prefixHint": "",
+        "suffixHint": "sed by it. The surprise is always the same shape: something was ",
+        "kind": "comment",
+        "body": "QA browser private muxt63hm: owner only.",
+        "isPrivate": true
+      },
+      "result": {
+        "id": "4062gszedp0akn",
+        "createdAt": 1791359462560,
+        "duplicate": false,
+        "anchor": {
+          "start": 0,
+          "end": 83
+        }
+      }
+    },
+    {
+      "status": 201,
+      "body": "QA browser public muxt63hm: shared note.",
+      "payload": {
+        "postId": "p_cache-invali",
+        "versionId": "3941mqy4kwfujd",
+        "blockId": "b_p_2",
+        "quote": "Every team I have joined has had a cache, and every team has eventually been surpri",
+        "prefixHint": "",
+        "suffixHint": "sed by it. The surprise is always the same shape: something was ",
+        "kind": "comment",
+        "body": "QA browser public muxt63hm: shared note.",
+        "isPrivate": false
+      },
+      "result": {
+        "id": "59funokus7sfj4",
+        "createdAt": 1791359464422,
+        "duplicate": false,
+        "anchor": {
+          "start": 0,
+          "end": 83
+        }
+      }
+    },
+    {
+      "status": 201,
+      "body": "QA browser multiline muxt63hm: source newline survives reload.",
+      "payload": {
+        "postId": "p_cache-invali",
+        "versionId": "3941mqy4kwfujd",
+        "blockId": "b_p_2",
+        "quote": "Every team I have joined has had a cache, and every team has eventually been surpri",
+        "prefixHint": "",
+        "suffixHint": "sed by it. The surprise is always the same shape: something was ",
+        "kind": "comment",
+        "body": "QA browser multiline muxt63hm: source newline survives reload.",
+        "isPrivate": false
+      },
+      "result": {
+        "id": "p13inajpwd6dab",
+        "createdAt": 1791359465969,
+        "duplicate": false,
+        "anchor": {
+          "start": 0,
+          "end": 83
+        }
+      }
+    }
+  ],
+  "errors": []
+}

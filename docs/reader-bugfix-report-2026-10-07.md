@@ -1,5 +1,8 @@
 # Reader bug repair report — 7 October 2026
 
+Further launch repairs, current validation and the manual approval checklist
+are recorded in [the launch review](launch-review-2026-10-07.md).
+
 Two product reviewers and two QA reviewers inspected the reported claim, note,
 selection and code-rendering flows. Repairs preserve the pre-existing working
 tree changes. No commit or deployment was performed.
