@@ -141,7 +141,7 @@ export const POST: APIRoute = async ({ request, cookies, redirect, url }) => {
       return redirect(target.pathname + target.search, 303);
     }
     const post = await getPostById(grown.postId);
-    return redirect(post ? `/w/${post.slug}` : back, 303);
+    return redirect(post ? `/studio/edit/${post.slug}` : back, 303);
   }
 
   if (input.action === 'voice') {

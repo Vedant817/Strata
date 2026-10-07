@@ -74,13 +74,14 @@ export const POST: APIRoute = async ({ request, cookies }) => {
     }
     for (const post of posts) {
       const outcome = await importPost(
-        parsed.data.asDraft ? { ...post, publishedAt: undefined } : post,
+        post,
         identity.userId,
         file.filename,
+        { asDraft: parsed.data.asDraft },
       );
       results.push({
         ...outcome,
-        draft: Boolean(parsed.data.asDraft),
+        draft: Boolean(parsed.data.asDraft || post.isDraft),
         warnings: [...fileWarnings, ...(outcome.warnings ?? [])],
         url: outcome.imported ? `/w/${outcome.slug}` : undefined,
       });

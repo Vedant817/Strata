@@ -46,6 +46,7 @@ export interface ImportedPost {
   /** Where this post used to live, so inbound links keep resolving somewhere. */
   originalUrl?: string;
   status: 'public' | 'unlisted' | 'private';
+  isDraft?: boolean;
   categories: string[];
   /** What the parser could not represent, so the writer can look at it. */
   warnings: string[];
@@ -323,7 +324,7 @@ export function parseWordpressXml(xml: string, warnings: string[] = []): Importe
     const chunk = m[0];
     if (/\<wp:status\>[^<]*<\/wp:status\>/i.test(chunk) && !/draft/i.test(chunk)) {
       const status = /<wp:status>([^<]*)<\/wp:status>/i.exec(chunk)?.[1]?.toLowerCase();
-      if (status === 'trash' || status === 'private') continue;
+      if (status === 'trash') continue;
     }
     const cats: string[] = [];
     const catRe = /<category\b[^>]*>([\s\S]*?)<\/category>/gi;
@@ -369,6 +370,7 @@ export function parseWordpressXml(xml: string, warnings: string[] = []): Importe
       publishedAt: parseDate(item.pubDate),
       originalUrl: item.link || undefined,
       status: item.status === 'private' ? 'private' : 'public',
+      isDraft: item.status === 'draft' || item.status === 'pending',
       categories: item.categories,
       warnings: [],
     });
@@ -850,7 +852,8 @@ export function parseImportFile(
         body: bodyBlocks,
         publishedAt: parseDate(data.date ?? data.published ?? data.published_at ?? data.updated),
         originalUrl: data.url ?? data.permalink ?? data.link ?? undefined,
-        status: 'public',
+        status: data.status === 'private' ? 'private' : data.status === 'unlisted' ? 'unlisted' : 'public',
+        isDraft: data.status === 'draft' || data.draft === 'true' || data.published === 'false',
         categories,
         warnings: [],
       },

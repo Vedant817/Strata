@@ -6,7 +6,7 @@
  * a stored diff is a diff that will be wrong after the next schema change.
  */
 
-import { and, asc, count, desc, eq, inArray, lt, ne, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, getTableColumns, inArray, lt, ne, sql } from 'drizzle-orm';
 import { readyDb } from '../db';
 import {
   annotationReactions,
@@ -114,11 +114,12 @@ export async function listPosts(options: ListOptions = {}): Promise<PostWithMeta
   const statuses = options.status ?? ['seedling', 'budding', 'evergreen'];
 
   const conditions = [inArray(posts.status, statuses), eq(posts.visibility, 'public')];
+  if (!options.includeUnpublished) conditions.push(sql`${posts.publishedAt} is not null`);
   if (options.topicId) conditions.push(eq(posts.topicId, options.topicId));
   if (options.authorId) conditions.push(eq(posts.authorId, options.authorId));
 
   const rows = await database
-    .select(baseSelect)
+    .select({ ...getTableColumns(posts), ...baseSelect })
     .from(posts)
     .innerJoin(users, eq(posts.authorId, users.id))
     .leftJoin(topics, eq(posts.topicId, topics.id))
@@ -134,6 +135,7 @@ export async function countPosts(options: ListOptions = {}): Promise<number> {
   const database = await readyDb();
   const statuses = options.status ?? ['seedling', 'budding', 'evergreen'];
   const conditions = [inArray(posts.status, statuses), eq(posts.visibility, 'public')];
+  if (!options.includeUnpublished) conditions.push(sql`${posts.publishedAt} is not null`);
   if (options.topicId) conditions.push(eq(posts.topicId, options.topicId));
   if (options.authorId) conditions.push(eq(posts.authorId, options.authorId));
   const [row] = await database
@@ -267,6 +269,8 @@ export interface CreatePostInput {
   topicId?: string;
   seriesId?: string;
   publishedAt?: number;
+  draft?: boolean;
+  visibility?: typeof posts.$inferSelect['visibility'];
   seoDescription?: string;
   /** Where this post lived before it was imported, so inbound links keep
    *  resolving to something truthful. */
@@ -282,7 +286,7 @@ export async function createPost(input: CreatePostInput) {
   const postId = nanoid();
   const versionId = nanoid();
   const status = input.status ?? 'seedling';
-  const isPublic = status !== 'seedling' || Boolean(input.publishedAt);
+  const isPublished = !input.draft && (status !== 'seedling' || input.publishedAt !== undefined);
 
   await database.insert(posts).values({
     id: postId,
@@ -291,9 +295,9 @@ export async function createPost(input: CreatePostInput) {
     dek: input.dek ?? '',
     authorId: input.authorId,
     status,
-    visibility: isPublic ? 'public' : 'unlisted',
+    visibility: input.visibility ?? (isPublished ? 'public' : 'unlisted'),
     currentVersionId: versionId,
-    publishedAt: input.publishedAt ?? (isPublic ? now : null),
+    publishedAt: isPublished ? (input.publishedAt ?? now) : null,
     createdAt: now,
     updatedAt: now,
     lastReviewedAt: now,

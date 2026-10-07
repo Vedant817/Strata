@@ -95,6 +95,7 @@ export async function importPost(
   post: ImportedPost,
   authorId: string,
   filename: string,
+  options: { asDraft?: boolean } = {},
 ): Promise<ImportOutcome> {
   const base: ImportOutcome = {
     filename,
@@ -143,6 +144,8 @@ export async function importPost(
       /* Budding, not evergreen: real content, unreviewed. See note 2 above. */
       status: 'budding',
       publishedAt: post.publishedAt,
+      draft: options.asDraft || post.isDraft,
+      visibility: post.status === 'private' ? 'private' : (options.asDraft || post.isDraft) ? 'unlisted' : post.status,
       seoDescription: post.dek || undefined,
       originalUrl: post.originalUrl,
       changeSummary: changelog(post, inferred),
