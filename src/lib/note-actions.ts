@@ -88,7 +88,9 @@ export type NoteActionResult = { ok: true } | { ok: false; message: string };
  *  protocol-relative URL, and redirecting to it would be an open redirect. */
 export function safeReturnTo(value: unknown, fallback: string): string {
   if (typeof value !== 'string' || !value) return fallback;
-  if (!value.startsWith('/') || value.startsWith('//')) return fallback;
+  // WHATWG URLs treat backslashes as slashes and strip control characters.
+  // Reject these before resolution so /\\host and /\t/host cannot escape.
+  if (!value.startsWith('/') || value.startsWith('//') || /[\\\u0000-\u0020\u007f]/.test(value)) return fallback;
   return value;
 }
 

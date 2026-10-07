@@ -94,8 +94,7 @@ async function takeChallenge(
 ): Promise<{ userId: string | null } | null> {
   const database = await readyDb();
   const rows = await database
-    .select()
-    .from(webauthnChallenges)
+    .delete(webauthnChallenges)
     .where(
       and(
         eq(webauthnChallenges.challenge, challenge),
@@ -103,10 +102,9 @@ async function takeChallenge(
         gt(webauthnChallenges.expiresAt, Date.now()),
       ),
     )
-    .limit(1);
+    .returning({ userId: webauthnChallenges.userId });
   const row = rows[0];
   if (!row) return null;
-  await database.delete(webauthnChallenges).where(eq(webauthnChallenges.id, row.id));
   return { userId: row.userId };
 }
 
