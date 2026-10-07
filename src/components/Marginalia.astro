@@ -114,6 +114,7 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
     let scrollAtSelection = window.scrollY;
     let pushedComposerState = false;
     let highlightPending = false;
+    let composerReturnTarget = null;
     const highlightError = document.querySelector('[data-highlight-error]');
 
     const clear = () => {
@@ -123,6 +124,11 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
       if (composer) {
         composer.remove();
         composer = null;
+        if (composerReturnTarget?.isConnected) {
+          composerReturnTarget.setAttribute('tabindex', '-1');
+          composerReturnTarget.focus({ preventScroll: true });
+        }
+        composerReturnTarget = null;
         if (pushedComposerState) {
           pushedComposerState = false;
           if (history.state?.strataComposer) {
@@ -279,8 +285,8 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
           <button type="button" class="meta shrink-0 px-1 text-ink-3 hover:text-ink" data-close aria-label="Close">✕</button>
         </div>
         <form class="mt-3">
-          <label class="meta" for="note-kind">What kind of note?</label>
-          <div class="mt-1.5 flex flex-wrap gap-1" data-kinds></div>
+          <p class="meta" id="note-kind-label">What kind of note?</p>
+          <div class="mt-1.5 flex flex-wrap gap-1" data-kinds role="group" aria-labelledby="note-kind-label"></div>
           <p class="mt-1.5 text-[0.75rem] leading-snug text-ink-3" data-kind-hint></p>
           <label class="meta mt-3 block" for="note-body">Your note</label>
           <p class="mt-1.5 text-[0.75rem] leading-snug text-ink-3" data-empty>Empty for now. The notes that survive on a post are the ones that would be worth reading on their own — a number, a case, or the sentence you think is wrong.</p>
@@ -304,6 +310,7 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
       el.querySelector('[data-back]').addEventListener('click', clear);
       document.body.appendChild(el);
       composer = el;
+      composerReturnTarget = document.querySelector(`[data-block-id="${CSS.escape(sel.blockId)}"]`);
       selection = null;
       affordance.classList.add('hidden');
       retireHint(true);
@@ -315,6 +322,7 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
       const kindsEl = el.querySelector('[data-kinds]');
       const kindHintEl = el.querySelector('[data-kind-hint]');
       const renderKinds = () => {
+        const restoreFocus = kindsEl.contains(document.activeElement);
         kindsEl.innerHTML = '';
         for (const k of KINDS) {
           const b = document.createElement('button');
@@ -330,6 +338,7 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
             kindHintEl.textContent = k.hint;
           });
           kindsEl.appendChild(b);
+          if (restoreFocus && k.value === kind) b.focus();
         }
       };
       renderKinds();
@@ -378,10 +387,17 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
             submit.textContent = 'Post note';
             return;
           }
-          insertLocally(json.id, sel.blockId, sel.quote, body, kind);
-          // Leave the panel open briefly so the reader sees their note land,
-          // then dismiss. Dismissing instantly reads as the note being swallowed.
-          setTimeout(clear, 700);
+          submit.textContent = 'Saved';
+          // Render the persisted card with its privacy label, counts and owner
+          // controls. A duplicate response must not append another local card.
+          setTimeout(() => {
+            const target = new URL(window.location.href);
+            target.hash = `note-${json.id}`;
+            history.replaceState(null, '', target);
+            pushedComposerState = false;
+            clear();
+            window.location.reload();
+          }, 700);
         } catch {
           errorEl.textContent = 'Network error. Your note was not saved.';
           errorEl.classList.remove('hidden');
@@ -389,37 +405,6 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
           submit.textContent = 'Post note';
         }
       });
-    }
-
-    /* --- optimistic insert -------------------------------------------------- */
-    function insertLocally(id, blockId, quote, body, _kind) {
-      if (!blockId) return;
-      const block = document.querySelector(`[data-block-id="${CSS.escape(blockId)}"]`);
-      if (!block) return;
-      let rail = block.querySelector('.block-notes');
-      if (!rail) {
-        rail = document.createElement('div');
-        rail.className = 'block-notes';
-        rail.setAttribute('data-notes-for', blockId);
-        block.appendChild(rail);
-      }
-      const count = rail.querySelector('.meta');
-      if (count) count.textContent = '1 note';
-      const label = KINDS.find((k) => k.value === kind)?.label ?? 'Comment';
-      rail.insertAdjacentHTML(
-        'afterbegin',
-        `<article class="border-b border-rule py-3" data-note-id="${id}">
-           <p class="meta note-kind-${kind}">${label}</p>
-           <blockquote class="mt-1.5 border-l-2 border-rule-strong pl-2 text-[0.8125rem] leading-snug text-ink-3 italic"></blockquote>
-           <p class="mt-1.5 text-[0.875rem] leading-relaxed text-ink-2"></p>
-           <p class="meta mt-1.5">${signedInAs ?? 'Anonymous'} · just now</p>
-         </article>`,
-      );
-      const article = rail.querySelector('[data-note-id]');
-      if (article) {
-        article.querySelector('blockquote').textContent = quote;
-        article.querySelectorAll('p')[1].textContent = body;
-      }
     }
 
     // Wire the affordance buttons. The note button hands its captured selection
