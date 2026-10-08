@@ -358,26 +358,30 @@ const claimPath = activeToken ? `/claim/${activeToken}` : null;
       if (!input || !go || !status || !results) return;
 
       const MAX_BYTES = 512 * 1024;
+      /* The server accepts at most 25 files per request. Sending more is
+         rejected wholesale, so an archive of 90 posts would fail on its first
+         click and take the good files down with it. */
+      const MAX_BATCH = 25;
 
       function say(text) {
         status.textContent = text;
       }
 
-      async function send(files) {
-        if (files.length === 0) {
+      async function send(batch, skipped) {
+        if (batch.length === 0) {
           say('Choose a file, or paste a post, first.');
           return;
         }
         go.disabled = true;
         results.hidden = true;
         results.innerHTML = '';
-        say(`Reading ${files.length} file${files.length === 1 ? '' : 's'}…`);
+        say(`Reading ${batch.length} file${batch.length === 1 ? '' : 's'}…`);
         try {
           const res = await fetch('/api/import', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({
-              files,
+              files: batch,
               asDraft: asDraft ? asDraft.checked : false,
             }),
           });
@@ -390,6 +394,9 @@ const claimPath = activeToken ? `/claim/${activeToken}` : null;
           say(`Imported ${body.imported} of ${body.batch}.`);
           render(body.results, body.imported, body.failed);
           if (body.imported > 0) input.value = '';
+          if (skipped > 0) {
+            say(`Imported ${body.imported} of ${body.batch} files, and skipped ${skipped} — the server takes 25 at a time. Import the rest next.`);
+          }
         } catch {
           say('The import could not be sent. Check your connection and try again.');
         } finally {
@@ -465,7 +472,7 @@ const claimPath = activeToken ? `/claim/${activeToken}` : null;
         }
         const pasted = paste?.value.trim();
         if (pasted) files.push({ filename: 'pasted-post.md', content: pasted });
-        await send(files);
+        await send(files.slice(0, MAX_BATCH), Math.max(0, files.length - MAX_BATCH));
       });
     })();
   </script>

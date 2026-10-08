@@ -98,11 +98,16 @@ const segHtml = (segments: Array<{ type: string; html?: string; text: string }>)
         if (segments) return segHtml(segments);
         const first = blockNotes[0];
         const source = blockInlineSource(block);
+        /* Blocks whose text is one inline run, so a note anchor and the
+           reader's own highlight can be painted back onto the sentence they
+           belong to. This set is the authority on where an anchor surfaces;
+           the selectable set in Marginalia.astro must not exceed it. */
         const inlinable =
           block.type === 'paragraph' ||
           block.type === 'tldr' ||
           block.type === 'heading' ||
           block.type === 'quote' ||
+          block.type === 'callout' ||
           block.type === 'primer';
 
         if (!inlinable) return renderInline(source);
@@ -174,7 +179,10 @@ const segHtml = (segments: Array<{ type: string; html?: string; text: string }>)
             {block.type === 'quote' && (
               <figure>
                 <blockquote class="!m-0">
-                  <p set:html={body()} />
+                  {/* renderBody, not body: the note anchor and the reader's own
+                      highlight must be painted back onto the sentence they
+                      belong to, exactly as they are for a paragraph. */}
+                  <p set:html={renderBody()} />
                   {block.attribution && (
                     <figcaption class="meta mt-2 not-italic">— {block.attribution}</figcaption>
                   )}
@@ -202,7 +210,7 @@ const segHtml = (segments: Array<{ type: string; html?: string; text: string }>)
                     {block.title}
                   </p>
                 )}
-                <p class="!m-0 leading-relaxed" set:html={body()} />
+                <p class="!m-0 leading-relaxed" set:html={renderBody()} />
               </aside>
             )}
 

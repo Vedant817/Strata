@@ -58,10 +58,18 @@ const depth: Depth = prefs.depth;
 
 /** Resolve the selected revision before deriving its prose, reading time or anchors. */
 const requestedRev = Number(Astro.url.searchParams.get('rev') ?? '');
-const isViewingOld = Number.isFinite(requestedRev) && requestedRev > 0;
-const viewPromise = getRevisionView(post.id, isViewingOld ? requestedRev : undefined);
-const historicalView = isViewingOld ? await viewPromise : null;
-if (isViewingOld && !historicalView) return new Response(null, { status: 404, statusText: 'Not found' });
+/* A revision number that is malformed (non-integer, non-numeric, zero) or
+   points past the end of the history is a bad link, not a missing article:
+   the reader followed a link to read this post, so render the current
+   version rather than dead-ending them on a 404. */
+const wantsRevision = Number.isInteger(requestedRev) && requestedRev > 0;
+const historicalView = wantsRevision
+  ? await getRevisionView(post.id, requestedRev)
+  : null;
+if (wantsRevision && !historicalView) {
+  console.warn('[strata] revision not found, rendering the current version:', requestedRev);
+}
+const isViewingOld = Boolean(historicalView);
 const displayedVersion = historicalView?.current ?? post.version;
 const doc = historicalView ? parseBody(historicalView.current.body) : post.blocks;
 const hasUnderstand = doc.some((b) => b.layer === 'understand');
@@ -127,7 +135,9 @@ const [
   neighbourhood,
   readerKeys,
 ] = await Promise.all([
-  viewPromise,
+  // The revision chosen above when there is one; otherwise the current view,
+  // issued alongside the eleven other queries rather than serially.
+  historicalView ?? getRevisionView(post.id),
   getVersions(post.id),
   getLastReceipt(anonId, post.id),
   getAdjacent(post.id),
@@ -192,6 +202,13 @@ const sortParam = Astro.url.searchParams.get('notes');
 const noteSort: NoteSort = (NOTE_SORTS as readonly string[]).includes(sortParam ?? '')
   ? (sortParam as NoteSort)
   : 'newest';
+
+/* Switching between the revision and the note order used to drop the other
+   parameter, so changing one silently transported the reader off the revision
+   they were reading. These two suffixes carry each other, so neither link
+   family resets the other. */
+const sortSuffix = noteSort !== 'newest' ? `&notes=${noteSort}` : '';
+const revSuffix = isViewingOld ? `&rev=${requestedRev}` : '';
 
 const reactionTotal = (n: (typeof allNotes)[number]) =>
   n.reactions.useful + n.reactions.insightful + n.reactions.source;
@@ -576,7 +593,7 @@ const jsonLd = [
                 </span>
               </p>
               <a
-                href={`?rev=${view.current.versionNumber}`}
+                href={`?rev=${view.current.versionNumber}${sortSuffix}`}
                 class="meta mt-2 inline-block text-accent no-underline hover:underline"
               >
                 See what changed →
@@ -691,7 +708,7 @@ const jsonLd = [
                   <li class="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-rule pb-3 last:border-b-0">
                     <span class="meta w-8 tabular-nums">v{v.versionNumber}</span>
                     <a
-                      href={`?rev=${v.versionNumber}`}
+                      href={`?rev=${v.versionNumber}${sortSuffix}`}
                       class:list={[
                         'text-[0.9375rem] no-underline',
                         isViewing ? 'text-ink' : 'text-ink-2 hover:text-accent',
@@ -796,7 +813,13 @@ const jsonLd = [
             {
               allNotes.length === 0
                 ? 'No notes yet. Select any sentence in the text to leave the first one — no account needed.'
-                : `${plural(allNotes.length, 'note')} from ${plural(participants, 'reader')}, attached to specific sentences. Select any sentence in the text to add yours.`
+                : participants === 0
+                  /* Public notes imply at least one participant, so zero
+                     participants means every note here is this reader's own
+                     private one. Claiming otherwise reads as a head count of
+                     people who are not there. */
+                  ? `${plural(allNotes.length, 'private note')} of yours on this post — only you can read them.`
+                  : `${plural(allNotes.length, 'note')} from ${plural(participants, 'reader')}, attached to specific sentences. Select any sentence in the text to add yours.`
             }
           </p>
 
@@ -814,7 +837,7 @@ const jsonLd = [
                 <span class="meta">Order</span>
                 {NOTE_SORTS.map((s) => (
                   <a
-                    href={`?notes=${s}`}
+                    href={`?notes=${s}${revSuffix}`}
                     aria-current={noteSort === s ? 'true' : undefined}
                     class:list={[
                       'meta no-underline transition-colors',
@@ -825,7 +848,10 @@ const jsonLd = [
                   </a>
                 ))}
                 {noteSort !== 'newest' && (
-                  <a href={Astro.url.pathname} class="meta text-ink-3 no-underline hover:text-ink">
+                  <a
+                    href={isViewingOld ? `?rev=${requestedRev}` : Astro.url.pathname}
+                    class="meta text-ink-3 no-underline hover:text-ink"
+                  >
                     reset
                   </a>
                 )}
@@ -844,6 +870,13 @@ const jsonLd = [
             truth.
           </p>
           <form id="ask-form" method="get" action="#ask" class="mt-4 flex max-w-xl gap-2" role="search">
+            {/* A GET form rebuilds the query string from its own fields, so
+                anything not carried as a field is dropped. Without these the
+                reader asks a question of the revision on screen and the page
+                comes back showing the current one — an answer about prose
+                that is no longer in front of them. */}
+            {isViewingOld && <input type="hidden" name="rev" value={requestedRev} />}
+            {noteSort !== 'newest' && <input type="hidden" name="notes" value={noteSort} />}
             <label class="sr-only" for="ask-q">
               Ask this article
             </label>
@@ -1002,6 +1035,10 @@ const jsonLd = [
                 {askQuery && <input type="hidden" name="ask" value={askQuery} />}
                 {askProvider && <input type="hidden" name="askProvider" value={askProvider} />}
                 {askModel && <input type="hidden" name="askModel" value={askModel} />}
+                {/* Same reason as the ask form: the claims are extracted from
+                    the revision on screen, so the reload must stay on it. */}
+                {isViewingOld && <input type="hidden" name="rev" value={requestedRev} />}
+                {noteSort !== 'newest' && <input type="hidden" name="notes" value={noteSort} />}
                 <button
                   type="submit"
                   name="stress"

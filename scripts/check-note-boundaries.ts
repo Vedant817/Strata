@@ -70,6 +70,21 @@ try {
     const html = renderRanges(source, [{ ...range, className: 'note-anchor' }]);
     assert.equal(html, '<strong>Intro</strong> then target words and again <span class="note-anchor">target words</span>.');
   });
+  await check('a hint from the titled projection still finds the untitled anchor', async () => {
+    // A callout's title is part of blockToPlainText (the anchor/search
+    // projection) but not of blockInlineSource (what the reader sees), so a
+    // resolved offset carries the title's length — here 45 — and points past
+    // the only occurrence of the quote in the rendered text. A hint must
+    // narrow a match, never lose it.
+    const source = 'An earlier version of this post said to set the TTL *above* the interval.';
+    const quote = 'An earlier version of this post said to set the TTL above the interval.';
+    const at = stripInline('I had the direction of that rule backwards — ' + source).replace(/\s+/g, ' ').trim().indexOf(quote);
+    assert.equal(at, 45);
+    const range = findQuoteRange(source, quote, at);
+    assert.deepEqual(range, { start: 0, end: 73 });
+    const html = renderRanges(source, [{ ...range!, className: 'note-anchor' }]);
+    assert.equal(html, '<span class="note-anchor">An earlier version of this post said to set the TTL <em>above</em> the interval.</span>');
+  });
   await check('signed-out browser cannot delete claimed notes', async () => {
     assert.equal(await deleteAnnotation(privateNote.row.id, { anonId: input.anonId }), false);
   });

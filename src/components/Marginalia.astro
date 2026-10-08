@@ -31,11 +31,12 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
      It used to sit in the bottom-left corner for the life of the page, on top
      of the text column, which is a worse trade than the problem it solves: a
      permanent overlay on a publication whose whole claim is that the prose is
-     unobstructed. It now shows once, retires itself, and never returns. -->
+     unobstructed. It now shows once, retires itself, and never returns. Not
+     `aria-hidden`: the hint exists for readers who cannot see a selection
+     toolbar appear, so hiding it from them hides the feature itself. -->
 <p
   class="pointer-events-none fixed bottom-3 left-3 z-40 hidden border border-rule bg-surface px-3 py-2"
   data-marginalia-hint
-  aria-hidden="true"
 >
   <span class="meta">Select any sentence to leave a note</span>
 </p>
@@ -117,7 +118,18 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
     let composerReturnTarget = null;
     const highlightError = document.querySelector('[data-highlight-error]');
 
-    const clear = () => {
+    /**
+     * Dismiss the affordance and any open composer.
+     *
+     * `popHistory` is false when the dismissal is caused by following a link:
+     * the composer pushed a history entry so the browser Back button would
+     * close it rather than leave the article, and popping that entry here
+     * would queue a traversal that races the link's own navigation — the
+     * reader clicks "Next read" and gets sent backwards instead. The link's
+     * navigation supersedes the page anyway, so the entry is left to die
+     * with it rather than competing with the click.
+     */
+    const clear = ({ popHistory = true } = {}) => {
       selection = null;
       highlightError?.classList.add('hidden');
       affordance.classList.add('hidden');
@@ -131,7 +143,7 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
         composerReturnTarget = null;
         if (pushedComposerState) {
           pushedComposerState = false;
-          if (history.state?.strataComposer) {
+          if (popHistory && history.state?.strataComposer) {
             history.back();
           }
         }
@@ -162,7 +174,10 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
       const block = el?.closest('[data-block-id]');
       if (!block) return;
       const type = block.getAttribute('data-block-type');
-      if (!type || !['paragraph', 'quote', 'tldr', 'callout', 'list'].includes(type)) return;
+      /* Only blocks whose anchors can be painted back onto the prose (see the
+         `inlinable` set in Prose.astro). A note on a block that never renders
+         its anchor is a note visually untethered from its sentence. */
+      if (!type || !['paragraph', 'quote', 'tldr', 'callout'].includes(type)) return;
       const range = sel.getRangeAt(0);
       // A selection spanning blocks cannot be represented by one block ID.
       if (!block.contains(range.startContainer) || !block.contains(range.endContainer)) return;
@@ -209,18 +224,21 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
     function onDown(e) {
       const t = e.target;
       if (composer && composer.contains(t)) return;
-      if (t instanceof Element && t.closest('[data-marginalia-close]')) {
-        clear();
-        return;
-      }
       if (t instanceof Element && (t.closest('.affordance') || t.closest('.affordance-group'))) return;
       if (t instanceof Element && t.closest('[data-note-anchor]')) return;
-      clear();
+      // Following a link must not queue a history traversal against it.
+      const navigable = t instanceof Element && t.closest('a[href]');
+      clear({ popHistory: !navigable });
     }
     function onKey(e) {
       if (e.key === 'Escape') clear();
     }
     function onScroll() {
+      // A reader scrolling to re-read the sentence they are answering must not
+      // lose the draft to it: the scroll-dismiss exists to dismiss the
+      // affordance, and the affordance is already hidden while the composer
+      // is open.
+      if (composer) return;
       if (Math.abs(window.scrollY - scrollAtSelection) < 40) return;
       clear();
     }
@@ -299,15 +317,14 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
                 <input type="checkbox" class="h-3.5 w-3.5 accent-[var(--accent)]" data-private> Only I can see this
               </label>
             </div>
-            <div class="flex items-center gap-2">
-              <button type="button" class="border border-rule px-3 py-1.5 text-[0.875rem] text-ink-2 hover:border-ink hover:text-ink" data-back>Back</button>
-              <button type="submit" class="shrink-0 border border-ink bg-ink px-3 py-1.5 text-[0.875rem] text-paper transition-colors hover:border-accent hover:bg-accent disabled:cursor-not-allowed disabled:border-rule disabled:bg-transparent disabled:text-ink-3">Post note</button>
-            </div>
+            {/* One obvious dismiss control: the ✕ above. A "Back" button here
+                read as "return to the selection" but destroyed the draft, and
+                the browser Back button already closes the composer. */}
+            <button type="submit" class="shrink-0 border border-ink bg-ink px-3 py-1.5 text-[0.875rem] text-paper transition-colors hover:border-accent hover:bg-accent disabled:cursor-not-allowed disabled:border-rule disabled:bg-transparent disabled:text-ink-3">Post note</button>
           </div>
         </form>`;
       el.querySelector('[data-quote]').textContent = sel.quote;
-      el.querySelector('[data-close]').addEventListener('click', clear);
-      el.querySelector('[data-back]').addEventListener('click', clear);
+      el.querySelector('[data-close]').addEventListener('click', () => clear());
       document.body.appendChild(el);
       composer = el;
       composerReturnTarget = document.querySelector(`[data-block-id="${CSS.escape(sel.blockId)}"]`);

@@ -211,7 +211,17 @@ export function findQuoteRange(src: string, quote: string, from = 0): { start: n
     }
     sourceOffset += token.text.length;
   }
-  const at = folded.indexOf(needle, from);
+  /* The hint is a position in the folded copy of the *anchor projection* text,
+     which is not always this source. A callout's title is part of
+     `blockToPlainText` (search, diffs, anchor resolution) but not of
+     `blockInlineSource` (what the reader sees), so a resolved offset carries
+     the title's length and can point past the only occurrence of the quote in
+     the rendered text. A hint that skips the only match must not lose the
+     anchor: fall back to the first occurrence, which is correct for every
+     quote that appears once, and still narrowed by the hint when the two
+     projections agree. */
+  let at = from > 0 ? folded.indexOf(needle, from) : -1;
+  if (at < 0) at = folded.indexOf(needle);
   if (at < 0) return null;
   return { start: starts[at]!, end: ends[at + needle.length - 1]! };
 }

@@ -46,7 +46,12 @@ const active = available.find((o) => o.value === initial) ?? available[0]!;
     <div class="border border-rule bg-surface" data-depth-dial>
       <div class="flex items-stretch" role="group" aria-label="Reading depth">
         {available.map((o) => {
-          const on = o.value === initial;
+          /* Compare against `active`, not `initial`: a reader whose stored
+             depth is unavailable on this post (a `master` cookie on a post
+             with no master layer) used to get no button pressed and the
+             hint describing the fallback, so the dial quietly disagreed with
+             the article height on screen. */
+          const on = o.value === active.value;
           const mins = minutes[o.value] ?? 0;
           return (
             <button
