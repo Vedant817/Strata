@@ -33,6 +33,7 @@
     "test:private-participation": "tsx scripts/check-private-participation.ts",
     "qa:reader:serve": "node scripts/serve-reader-launch-qa.mjs",
     "test:reader:browser": "npx --yes --package @playwright/cli playwright-cli -s=strata-launch run-code --filename scripts/check-reader-launch-browser.js",
+    "test:reader:interactions": "node scripts/check-reader-interactions-browser.mjs",
     "repair:anchors": "tsx scripts/repair-legacy-anchors.ts",
     "test:sandbox": "tsx scripts/check-sandbox-invariants.ts",
     "test:sandbox:browser": "node scripts/check-sandbox-in-browser.mjs",

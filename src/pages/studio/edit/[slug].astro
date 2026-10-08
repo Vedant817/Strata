@@ -47,6 +47,13 @@ const hasDraft = Boolean(existing);
 const studioError = Astro.url.searchParams.get('studioError');
 const saved = Astro.url.searchParams.get('saved') === '1';
 
+/* Every form here posts to /api/studio, which returns to the `returnTo` field
+   when there is one and to /studio when there is not. Without this the editor
+   bounced the writer to the dashboard on every save, add-block and publish —
+   out of the document they were editing, with the "Draft saved" banner left
+   behind on a page they were no longer looking at. */
+const returnTo = Astro.url.pathname + Astro.url.search;
+
 const LAYERS = ['core', 'understand', 'master'] as const;
 const ADDABLE = ['paragraph', 'heading', 'quote', 'code', 'list', 'callout', 'interactive'] as const;
 const ARTIFACTS = ARTIFACT_KINDS;
@@ -97,6 +104,7 @@ function blockText(b: (typeof doc.blocks)[number]): string {
         <input type="hidden" name="action" value="save-draft" />
         <input type="hidden" name="postId" value={post.id} />
         <input type="hidden" name="count" value={doc.blocks.length} />
+        <input type="hidden" name="returnTo" value={returnTo} />
 
         <label class="meta" for="ed-title">Title</label>
         <input
@@ -407,6 +415,7 @@ function blockText(b: (typeof doc.blocks)[number]): string {
         <form method="post" action="/api/studio" class="mt-3 flex max-w-md gap-2">
           <input type="hidden" name="action" value="add-block" />
           <input type="hidden" name="postId" value={post.id} />
+          <input type="hidden" name="returnTo" value={returnTo} />
           <label class="sr-only" for="add-type">Block type</label>
           <select
             id="add-type"
@@ -436,6 +445,7 @@ function blockText(b: (typeof doc.blocks)[number]): string {
         <form method="post" action="/api/studio" class="mt-4 max-w-xl">
           <input type="hidden" name="action" value="publish" />
           <input type="hidden" name="postId" value={post.id} />
+          <input type="hidden" name="returnTo" value={returnTo} />
           <label class="meta" for="pub-summary">
             What changed, and why
           </label>

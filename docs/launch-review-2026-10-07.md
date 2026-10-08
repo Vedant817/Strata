@@ -17,6 +17,7 @@ acceptance or a guarantee that the application has no remaining defects.
 | `761a29a` | Private/draft access gates, protected participation, and public discovery/list filtering |
 | `ea3503f` | Composer keyboard focus and complete persisted private-note cards |
 | `9f924af` | Draft loss on scroll/link, quote-and-callout anchor painting, composed revision/sort links, revision fallback, reply reporting, import batching |
+| `—` | Stored preferences honored, editor returns to itself, empty env disables mail |
 
 These follow `7bef9c4`, the previous reader, annotation, highlighting and claim
 repair. The final verification commit adds this checklist, test commands and
@@ -67,11 +68,52 @@ suites) found ten more defects, all in paths the smoke gates do not reach:
   pressed when the stored depth was unavailable; the first-visit hint hid
   itself from screen readers.
 
+## Third sweep — cursor-driven browser verification
+
+Every flow above was then driven in real Chromium against the isolated server
+with actual input: text selected by dragging the mouse, buttons clicked, the
+composer typed into with the keyboard, pages scrolled under an open composer,
+links followed, browser Back used, a phone viewport dragged, two accounts
+claimed through the UI, and a fragment promoted through the studio editor to a
+published post. That is `scripts/check-reader-interactions-browser.mjs`
+(`npm run test:reader:interactions` alongside `qa:reader:serve`), 64 assertions,
+all passing, evidence in `output/playwright/reader-interactions/`.
+
+It found two more defects the code review could not see, plus a preferences bug
+that had been invisible because every earlier check looked at the DOM the
+client had already flipped:
+
+- **P1 — Every stored reader preference reverted on every page.** The depth
+  dial, theme toggle and density toggle wrote cookies and flipped the attribute
+  in the browser, so clicking felt like it worked; the server then rendered the
+  defaults. `resolvePrefs` received `Astro.cookies` and read it by property
+  access, which on an `AstroCookies` instance is `undefined` for every key —
+  so depth always rendered "understand", theme always "paper", density always
+  "comfortable". A reader who chose Study or ink had it silently taken away on
+  the next request. `readCookie` now reads through the accessor; a runtime
+  check asserts each cookie survives a reload.
+- **P2 — Saving a draft threw the writer out of the editor.** The editor's
+  three forms posted to `/api/studio` without a `returnTo`, which defaults to
+  `/studio`, so save, add-block and publish all landed on the dashboard — with
+  the "Draft saved" banner left on the page the writer was no longer reading.
+  The forms now carry the editor URL; publish keeps its own redirect to the
+  revision view.
+- **P2 — The scratch QA server sent real email.** `mail.ts` read `.env` from
+  disk as a fallback, and treated an empty `BREVO_API_KEY` as absent, so the
+  isolated server — which clears the key precisely so no mail leaves the
+  machine — resurrected the development credential and sent a live claim email.
+  An empty environment variable is now authoritative, so an operator can
+  genuinely disable mail this way too.
+
+Three apparent failures were the harness measuring itself (a selector matching
+the hidden command palette, `innerText` returning CSS-uppercased labels, and a
+race with the app's own post-save reload); all three are fixed in the harness,
+and the passing counts above are product behavior, not selectors.
+
 Gates after this round: typecheck 0 errors, design lint clean, build, anchors
-14/0, repeats 10/0, note boundaries, annotation privacy 27/0. Live-server
-verification covered the revision fallback values, composed query links, form
-hidden fields, anchor painting per block type (paragraph, tldr, quote,
-callout), the emitted inline island's syntax, and note create + reload.
+14/0, repeats 10/0, note boundaries, annotation privacy 27/0, launch runtime
+8/0 including the preferences regression, and 64/64 cursor-driven browser
+assertions with no console or page errors.
 
 ## Reproduced defects repaired in this sweep
 

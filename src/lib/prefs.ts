@@ -37,11 +37,26 @@ function pick<T extends string>(
   return allowed.includes(raw as T) ? (raw as T) : fallback;
 }
 
+/**
+ * Read one preference cookie.
+ *
+ * Astro hands a page an `AstroCookies` *instance*, not a plain record — it
+ * exposes `get()`/`set()`/`has()` and nothing else. This function used to
+ * index it by name (`cookies[name]`), which on that instance is `undefined`
+ * for every key: every stored depth, theme and density read as absent, so
+ * the server rendered the defaults on every page. The reader's dial, theme
+ * toggle and density toggle flipped the attribute in the browser and felt
+ * like they worked, then reverted on the next request. Read through the
+ * accessor when there is one, and keep the record form for tests that pass
+ * a literal object.
+ */
 export function readCookie(
-  cookies: Record<string, string | undefined>,
+  cookies: Record<string, string | undefined> | { get(name: string): { value?: string } | undefined },
   name: string,
 ): string | undefined {
-  return cookies[name];
+  const jar = cookies as { get?: (name: string) => { value?: string } | undefined };
+  if (typeof jar.get === 'function') return jar.get(name)?.value;
+  return (cookies as Record<string, string | undefined>)[name];
 }
 
 export interface ReaderPrefs {

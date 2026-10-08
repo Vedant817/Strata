@@ -72,6 +72,36 @@ try {
     assert.equal(response.status, 503);
     assert.equal((await response.json()).readers, null);
   });
+  await check('stored reader preferences survive a reload', async () => {
+    /* The dials set cookies client-side, so a preference that only lived in the
+       browser reverted on the next request without anyone seeing an error.
+       Astro hands a page an AstroCookies instance, not a record; indexing that
+       by name returns undefined for every key, which made depth, theme and
+       density all read as absent. Assert the server honors each cookie. */
+    const article = '/w/cache-invalidation-is-a-distributed-problem';
+    const depth = async (cookie: string) => {
+      const html = await (await get(article, { headers: { cookie } })).text();
+      return html.match(/data-depth-host[^>]*data-depth="([^"]+)"/)?.[1];
+    };
+    assert.equal(await depth('strata_depth=master'), 'master');
+    assert.equal(await depth('strata_depth=skim'), 'skim');
+    assert.equal(await depth('strata_depth=understand'), 'understand');
+    const theme = async (cookie: string) => {
+      const html = await (await get(article, { headers: { cookie } })).text();
+      return html.match(/<html[^>]*data-theme="([^"]+)"/)?.[1];
+    };
+    assert.equal(await theme('strata_theme=ink'), 'ink');
+    assert.equal(await theme('strata_theme=paper'), 'paper');
+    const density = async (cookie: string) => {
+      const html = await (await get(article, { headers: { cookie } })).text();
+      return html.match(/<html[^>]*data-density="([^"]+)"/)?.[1];
+    };
+    assert.equal(await density('strata_density=roomy'), 'roomy');
+    assert.equal(await density('strata_density=compact'), 'compact');
+    const plain = await (await get(article)).text();
+    assert.match(plain, /data-depth="understand"/);
+    assert.match(plain, /data-theme="paper"/);
+  });
 } finally {
   server.kill();
   client.close();

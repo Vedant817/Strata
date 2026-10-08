@@ -1,0 +1,468 @@
+{
+  "checks": [
+    {
+      "label": "account A claimed through the UI",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "label": "account B claimed through the UI",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "label": "code block paints valid hex colors in the paper theme",
+      "passed": true,
+      "detail": {
+        "colored": 864,
+        "paperVisible": 2,
+        "paperHidden": 0,
+        "inkHidden": true,
+        "langLabel": "typescript"
+      }
+    },
+    {
+      "label": "paper theme code visible, ink theme code hidden by default",
+      "passed": true,
+      "detail": {
+        "colored": 864,
+        "paperVisible": 2,
+        "paperHidden": 0,
+        "inkHidden": true,
+        "langLabel": "typescript"
+      }
+    },
+    {
+      "label": "no horizontal overflow at 1440px",
+      "passed": true,
+      "detail": {
+        "overflow": 0
+      }
+    },
+    {
+      "label": "no horizontal overflow at 390px",
+      "passed": true,
+      "detail": {
+        "overflow": 0,
+        "hintGone": true,
+        "codeColors": 864,
+        "codeScrollable": true
+      }
+    },
+    {
+      "label": "reader hint absent under 1024px",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "label": "code colors present at 390px",
+      "passed": true,
+      "detail": {
+        "codeColors": 864
+      }
+    },
+    {
+      "label": "long code lines scroll inside their block, not the page",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "label": "dragging the cursor selects a sentence",
+      "passed": true,
+      "detail": {
+        "selection": "ery team I have joined has had a c"
+      }
+    },
+    {
+      "label": "selection toolbar appears",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "label": "toolbar sits within the viewport",
+      "passed": true,
+      "detail": {
+        "x": 209.4765625,
+        "y": 522.9375,
+        "width": 238.703125,
+        "height": 29.734375
+      }
+    },
+    {
+      "label": "composer opens anchored to the selection",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "label": "composer and draft survive scrolling",
+      "passed": true,
+      "detail": {
+        "open": true,
+        "value": "Brutal private note muzwm9nk — typed with the keyboard."
+      }
+    },
+    {
+      "label": "Escape closes the composer on the article",
+      "passed": true,
+      "detail": {
+        "url": "/w/cache-invalidation-is-a-distributed-problem",
+        "composer": false
+      }
+    },
+    {
+      "label": "phone: drag selection opens the toolbar",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "label": "phone: toolbar inside viewport bounds",
+      "passed": true,
+      "detail": {
+        "x": 44.2265625,
+        "y": 316.1875,
+        "width": 238.703125,
+        "height": 29.734375
+      }
+    },
+    {
+      "label": "phone: outside click dismisses the toolbar",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "label": "private note created through the composer",
+      "passed": true,
+      "detail": {
+        "status": 201,
+        "id": "rbbgu3o178u4w5"
+      }
+    },
+    {
+      "label": "private note persists after the app reload",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "label": "private note labelled \"Only you\" to its owner",
+      "passed": true,
+      "detail": "COMMENT · ONLY YOU\n\nery team I have joined has had\n\nBrutal private note muzwm9nk — typed with the keyboard.\n\nQA-BRUTAL-A"
+    },
+    {
+      "label": "private note anchor painted on its sentence",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "label": "public note created",
+      "passed": true,
+      "detail": {
+        "id": "tqwqy35xdhicn2"
+      }
+    },
+    {
+      "label": "public note persists after the app reload",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "label": "public note anchor painted",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "label": "account B sees the public note",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "label": "account B cannot see the private note",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "label": "composer open + link click follows the link",
+      "passed": true,
+      "detail": {
+        "url": "/w/field-guide-to-evaluating-retrieval",
+        "composer": false,
+        "targetHref": "/w/field-guide-to-evaluating-retrieval"
+      }
+    },
+    {
+      "label": "browser Back closes the composer and stays on the article",
+      "passed": true,
+      "detail": {
+        "url": "/w/cache-invalidation-is-a-distributed-problem",
+        "composer": false
+      }
+    },
+    {
+      "label": "Escape closes the composer",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "label": "highlight POST accepted",
+      "passed": true,
+      "detail": {
+        "phrase": "ery team I have joined h",
+        "result": {}
+      }
+    },
+    {
+      "label": "first highlight painted after reload",
+      "passed": true,
+      "detail": {
+        "marks": 1
+      }
+    },
+    {
+      "label": "two distinct highlights in one paragraph both persist",
+      "passed": true,
+      "detail": {
+        "marks": 2,
+        "phrase": "had a cache, and every team",
+        "result": {}
+      }
+    },
+    {
+      "label": "scroll position survives the highlight reload",
+      "passed": true,
+      "detail": {
+        "scrollBefore": 66,
+        "scrollAfter": 66
+      }
+    },
+    {
+      "label": "selecting a marked phrase offers \"Remove highlight\"",
+      "passed": true,
+      "detail": {
+        "removeLabel": "Remove highlight",
+        "insideMark": {
+          "text": "ery team I have joined h",
+          "label": "Remove highlight"
+        }
+      }
+    },
+    {
+      "label": "removing one highlight leaves the other",
+      "passed": true,
+      "detail": {
+        "marks": 1
+      }
+    },
+    {
+      "label": "note on a quote block is created",
+      "passed": true,
+      "detail": {
+        "block": "b_qu_h"
+      }
+    },
+    {
+      "label": "quote-block note paints its anchor",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "label": "reply appears under its note",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "label": "a stranger reply exposes the Report control",
+      "passed": true,
+      "detail": "COMMENT\n\nBrutal reply muzwm9nk\n\nQA-BRUTAL-A-MUZWM9NK\n·\nJUST NOW\n·\nLINK\n\nREPORT"
+    },
+    {
+      "label": "my own reply shows controls without Report",
+      "passed": true,
+      "detail": "COMMENT\n\nBrutal reply muzwm9nk\n\nQA-BRUTAL-A-MUZWM9NK\n·\nJUST NOW\n·\nLINK\n\nEDIT\nDELETE"
+    },
+    {
+      "label": "revision banner shows for ?rev=3",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "label": "sort link keeps the revision",
+      "passed": true,
+      "detail": {
+        "url": "?notes=top&rev=3"
+      }
+    },
+    {
+      "label": "Ask form keeps the revision",
+      "passed": true,
+      "detail": {
+        "url": "?rev=3&notes=top&ask=what+does+it+say+about+TTL&askProvider=&askModel=",
+        "revisionBanner": true
+      }
+    },
+    {
+      "label": "?rev=1.5 renders the article, not a 404",
+      "passed": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "?rev=999 renders the article, not a 404",
+      "passed": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "?rev=abc renders the article, not a 404",
+      "passed": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "?rev=0 renders the article, not a 404",
+      "passed": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "label": "clicking Study sets the reading depth immediately",
+      "passed": true,
+      "detail": {
+        "host": "master",
+        "pressed": "true",
+        "masterVisible": 1
+      }
+    },
+    {
+      "label": "depth survives a reload (server-rendered)",
+      "passed": true,
+      "detail": {
+        "depth": "master"
+      }
+    },
+    {
+      "label": "skim depth applies on reload",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "label": "save for later persists",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "label": "fork opens a different seedling of my own",
+      "passed": true,
+      "detail": {
+        "url": "/w/cache-invalidation-is-a-distributed-problem-fork-je7mx1",
+        "isDifferentPost": true,
+        "seedling": true,
+        "ancestor": true
+      }
+    },
+    {
+      "label": "ink theme reveals the dark code colors",
+      "passed": true,
+      "detail": {
+        "theme": "ink",
+        "visibleInk": 2,
+        "paperHidden": true,
+        "sample": "color:#E08A75"
+      }
+    },
+    {
+      "label": "theme choice survives a reload (server-rendered)",
+      "passed": true,
+      "detail": {
+        "theme": "ink",
+        "colors": 864
+      }
+    },
+    {
+      "label": "sort=top renders the note set without error",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "label": "phone: composer stays inside the viewport",
+      "passed": true,
+      "detail": {
+        "x": 12,
+        "y": 59.515625,
+        "width": 366,
+        "height": 772.484375
+      }
+    },
+    {
+      "label": "phone: note posts from the touch viewport",
+      "passed": true,
+      "detail": {
+        "status": 201
+      }
+    },
+    {
+      "label": "fragment captured into the studio inbox",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "label": "promote opens the seedling in the editor",
+      "passed": true,
+      "detail": {
+        "url": "/studio/edit/brutal-fragment-muzwm9nk-grows-into-a-post-149dq6",
+        "onEditor": true,
+        "title": "Brutal fragment muzwm9nk — grows into a post.",
+        "firstBlock": "                  Brutal fragment muzwm9nk — grows into a post.\n                "
+      }
+    },
+    {
+      "label": "draft saves and stays private",
+      "passed": true,
+      "detail": {
+        "url": "/studio/edit/brutal-fragment-muzwm9nk-grows-into-a-post-149dq6"
+      }
+    },
+    {
+      "label": "published post is readable at its URL",
+      "passed": true,
+      "detail": {
+        "slug": "brutal-fragment-muzwm9nk-grows-into-a-post-149dq6",
+        "status": 200
+      }
+    },
+    {
+      "label": "no uncaught page errors across the run",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "label": "no console errors across the run",
+      "passed": true,
+      "detail": []
+    }
+  ],
+  "errors": [],
+  "consoleErrors": [],
+  "requests": [],
+  "notes": {
+    "handleA": "qa-brutal-a-muzwm9nk",
+    "handleB": "qa-brutal-b-muzwm9nk",
+    "quoteBlock": "b_qu_h",
+    "forkSlug": "/w/cache-invalidation-is-a-distributed-problem-fork-je7mx1",
+    "editor": {
+      "url": "/studio/edit/brutal-fragment-muzwm9nk-grows-into-a-post-149dq6",
+      "onEditor": true,
+      "title": "Brutal fragment muzwm9nk — grows into a post.",
+      "firstBlock": "                  Brutal fragment muzwm9nk — grows into a post.\n                "
+    },
+    "published": {
+      "url": "/w/brutal-fragment-muzwm9nk-grows-into-a-post-149dq6",
+      "body": "Skip to content\nStrata\nWRITING\nTOPICS\nCONSTELLATIONS\nLISTS\nABOUT\nWRITE\nSEARCH⌘K\nINBOX\nAA\nSEEDLING\nEDIT DRAFT →\nOCTOBER 8, 2026\nREVISED 2× · TODAY\nBrutal post muzwm9nk\n\nWritten by the browser harness.\n"
+    },
+    "publishedCodeColors": 0,
+    "createdNotes": 4,
+    "reports": 0
+  }
+}

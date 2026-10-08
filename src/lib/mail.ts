@@ -59,10 +59,17 @@ export type MailResult = { ok: true; id: string } | { ok: false; error: string }
  * mail goes out. So it reads the file itself and only ever *adds* variables
  * that are genuinely absent. A real environment variable always wins, so
  * production configuration is never overridden by a stray file.
+ *
+ * "Genuinely absent" means absent, not empty. A variable set to the empty
+ * string is an operator saying "this is not configured" — the isolated QA
+ * server starts the app with `BREVO_API_KEY=''` precisely so no mail leaves
+ * the machine, and treating '' as absent resurrected the development key
+ * from `.env` and sent a real claim email from a scratch server. An empty
+ * value wins, and the mailer then reports itself unconfigured.
  */
 function env(name: string): string | undefined {
   const existing = process.env[name];
-  if (existing) return existing;
+  if (existing !== undefined) return existing;
   try {
     const file = readFileSync(resolve(process.cwd(), '.env'), 'utf8');
     for (const line of file.split('\n')) {
