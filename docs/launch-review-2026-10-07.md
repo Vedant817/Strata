@@ -16,11 +16,62 @@ acceptance or a guarantee that the application has no remaining defects.
 | `6cccfe6` | Safe return paths and atomic one-use passkey challenges |
 | `761a29a` | Private/draft access gates, protected participation, and public discovery/list filtering |
 | `ea3503f` | Composer keyboard focus and complete persisted private-note cards |
+| `9f924af` | Draft loss on scroll/link, quote-and-callout anchor painting, composed revision/sort links, revision fallback, reply reporting, import batching |
 
 These follow `7bef9c4`, the previous reader, annotation, highlighting and claim
 repair. The final verification commit adds this checklist, test commands and
 browser evidence. Generated browser trace ZIPs and CLI session files stay local
 and ignored; they can contain session state and are not source artifacts.
+
+## Second sweep — `9f924af`
+
+A product-manager audit of the committed repair round (no desktop browser was
+connected, so verification was HTTP- and code-level, plus isolated-database
+suites) found ten more defects, all in paths the smoke gates do not reach:
+
+- **P1 — Scroll destroyed the note draft.** `onScroll` cleared the composer
+  unconditionally; scrolling 40px to re-read the quoted sentence removed the
+  textarea mid-draft and popped the reader's history entry behind their back.
+  Scrolling no longer dismisses an open composer.
+- **P2 — Links fought the composer's history pop.** Dismissing on an outside
+  click called `history.back()`, queueing a traversal against the link's own
+  navigation — the click could be swallowed and the reader sent backwards.
+  Link-caused dismissals leave the traversal to the navigation.
+- **P2 — Highlight toggle data loss** (carried from the earlier round): the
+  server matched one highlight per block and deleted whatever was there. The
+  per-block key is gone; add/remove is per exact selection, and the client now
+  re-renders persisted state from the response instead of guessing DOM state.
+- **P2 — Revision and sort links dropped each other**, and the Ask/stress forms
+  dropped both on submit, producing answers extracted from revision N and
+  displayed against revision N+1. Each link family and both forms now carry the
+  reader's full position.
+- **P3 — Quote and callout notes were visually untethered.** Both block types
+  bypassed `renderBody`, so their anchors never painted; `callout` was absent
+  from the anchor-eligibility set. Lists (rendered item by item, unable to carry
+  one inline anchor) now leave the selectable set, so annotatable equals
+  paintable.
+- **P3 — Anchor offsets could be lost on callouts.** A callout's title is part of
+  `blockToPlainText` (anchor/search projection) but not `blockInlineSource`
+  (rendered text), so `findQuoteRange`'s position hint pointed past the only
+  occurrence and the anchor silently vanished. The hint now narrows a match
+  without ever losing one; a regression test pins it.
+- **P3 — `?rev=1.5`/`?rev=999` 404'd the whole article.** A malformed or
+  out-of-range revision now renders the current version and logs the bad link.
+- **P3 — Private-only margins read "1 note from 0 readers".** They now say whose
+  notes they are.
+- **P3 — Replies could not be reported.** The control sat inside the reply/edit
+  block a reply never opens; it now stands alone and respects privacy.
+- **Secondary:** the composer's "Back" button discarded the draft while browser
+  Back still closes the panel (one dismiss control remains); a 26+ file import
+  was rejected wholesale instead of batched; the depth dial showed nothing
+  pressed when the stored depth was unavailable; the first-visit hint hid
+  itself from screen readers.
+
+Gates after this round: typecheck 0 errors, design lint clean, build, anchors
+14/0, repeats 10/0, note boundaries, annotation privacy 27/0. Live-server
+verification covered the revision fallback values, composed query links, form
+hidden fields, anchor painting per block type (paragraph, tldr, quote,
+callout), the emitted inline island's syntax, and note create + reload.
 
 ## Reproduced defects repaired in this sweep
 
@@ -94,28 +145,37 @@ Check the actual deployment separately before approving a launch.
    returning-account login, sign-out and session revocation. Real email delivery
    was not exercised here.
 3. Select article text. Open and dismiss the toolbar using outside click, Escape
-   and Close. Open the note composer and close it with Back/Escape. No toolbar
+   and Close. Open the note composer and close it with Escape. No toolbar
    or bottom-left hint should remain stuck over the prose.
-4. Navigate the note-kind buttons with the keyboard. Enter should select a kind
+4. With the composer open, scroll to re-read the quoted sentence — the draft
+   must survive. With the composer open, click a link on the page — the link
+   must be followed, not a history back. Check a quote block and a callout: the
+   sentence you annotate must carry the highlight marker, and the margin rail
+   must sit beside it.
+5. Navigate the note-kind buttons with the keyboard. Enter should select a kind
    and preserve focus. Escape should return focus to the selected paragraph.
-5. Create a private note as A. After save/reload it must show “Only you” and owner
+6. Create a private note as A. After save/reload it must show “Only you” and owner
    controls. B must not see it. Create a public note; both accounts should see it.
-6. Sign out of A and sign into B in the same browser. A's private notes and
+7. Sign out of A and sign into B in the same browser. A's private notes and
    highlights must remain inaccessible; signed-out edits/deletes must fail.
-7. Highlight two different phrases in one paragraph. Remove one; the other must
+8. Highlight two different phrases in one paragraph. Remove one; the other must
    remain. Check formatted text and an older revision. A failed save must show
    an actionable error.
-8. Import a dated public post, a private post, a source draft, and an import with
-   “as draft” selected. Public dates must survive. Drafts/private posts must stay
-   out of search, lists, feeds and public cards. B's direct URLs must return 404;
-   A must be able to preview and edit them.
-9. Grow two captures into a post. The result should open in the editable studio.
-   Publish deliberately and confirm the public card has its title and link.
-10. On a phone and desktop, check code colors in both themes, copy the exact
+9. While reading an older revision (`?rev=`), change the note order — the
+   revision must stay; ask a question — the answer must be about the revision
+   on screen. A malformed `?rev=` value must show the current post, not a 404.
+   As B, report a reply written by A.
+10. Import a dated public post, a private post, a source draft, and an import with
+    “as draft” selected. Public dates must survive. Drafts/private posts must stay
+    out of search, lists, feeds and public cards. B's direct URLs must return 404;
+    A must be able to preview and edit them.
+11. Grow two captures into a post. The result should open in the editable studio.
+    Publish deliberately and confirm the public card has its title and link.
+12. On a phone and desktop, check code colors in both themes, copy the exact
     snippet, and scroll long lines. Check the composer bounds and note controls.
-11. Check a public reading list containing an author's draft/private post. Other
+13. Check a public reading list containing an author's draft/private post. Other
     readers must not see those restricted items or their titles.
-12. Review the actual publication content and moderation queue, then verify the
+14. Review the actual publication content and moderation queue, then verify the
     deployed domain, sitemap, persistent database, backup/restore, email login,
     HTTPS passkeys and provider behavior with your intended configuration.
 
