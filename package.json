@@ -27,6 +27,7 @@
     "test:highlights": "tsx scripts/check-highlight-regressions.ts",
     "test:account-notes": "tsx scripts/qa-account-notes-review.ts",
     "test:launch-runtime": "tsx scripts/check-launch-runtime.ts",
+    "test:session-prefs": "tsx scripts/check-session-prefs.ts",
     "test:launch-author": "tsx scripts/check-author-launch-qa.ts",
     "test:launch-auth": "tsx scripts/check-auth-launch.ts",
     "test:publication-access": "tsx scripts/check-publication-access.ts",

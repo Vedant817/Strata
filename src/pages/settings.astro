@@ -14,9 +14,12 @@ import {
   DEPTH_COOKIE,
   DEPTH_HINT,
   DEPTH_LABEL,
+  THEMES,
+  THEME_COOKIE,
   resolvePrefs,
   type Depth,
   type Density,
+  type Theme,
 } from '../lib/prefs';
 import { PROVIDERS } from '../lib/ai/providers';
 import { isByokEnabled } from '../lib/ai/secrets';
@@ -33,6 +36,7 @@ const cookiePrefs = resolvePrefs(Astro.cookies as never, anonId);
 // resolvePrefs, which is fed an AstroCookies and cannot see the values.
 const localDepth = Astro.cookies.get(DEPTH_COOKIE)?.value as Depth | undefined;
 const localDensity = Astro.cookies.get(DENSITY_COOKIE)?.value as Density | undefined;
+const localTheme = Astro.cookies.get(THEME_COOKIE)?.value as Theme | undefined;
 const profile = identity.userId ? await getProfile(identity.userId) : null;
 const devices = identity.userId
   ? await listDeviceSessions(identity.userId, Astro.cookies.get(SESSION_COOKIE)?.value ?? null)
@@ -47,6 +51,7 @@ const passkeysRegistered = await anyPasskeysEnrolled();
 
 const depth = localDepth ?? profile?.depth ?? 'understand';
 const density = localDensity ?? profile?.density ?? 'comfortable';
+const theme = localTheme ?? profile?.theme ?? 'paper';
 
 const saved = Astro.url.searchParams.get('saved') === '1';
 const error = Astro.url.searchParams.get('settingsError');
@@ -127,6 +132,28 @@ const keyByProvider = new Map(myKeys.map((k) => [k.providerId, k]));
                       class="accent-[var(--accent)]"
                     />
                     <span class="text-[0.9375rem] capitalize">{d}</span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+
+            <fieldset>
+              <legend class="text-[1.0625rem] font-medium">Which paper?</legend>
+              <p class="mt-1 text-[0.9375rem] leading-relaxed text-ink-2">
+                Ink is a dark surface with the same palette inverted; code keeps
+                its own colors in both.
+              </p>
+              <div class="mt-3 flex flex-wrap gap-2">
+                {THEMES.map((t) => (
+                  <label class="flex cursor-pointer items-center gap-2 border border-rule px-3 py-2">
+                    <input
+                      type="radio"
+                      name="theme"
+                      value={t}
+                      checked={theme === t}
+                      class="accent-[var(--accent)]"
+                    />
+                    <span class="text-[0.9375rem] capitalize">{t === 'ink' ? 'Ink (dark)' : 'Paper (light)'}</span>
                   </label>
                 ))}
               </div>

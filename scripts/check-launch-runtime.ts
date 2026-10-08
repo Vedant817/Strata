@@ -61,6 +61,20 @@ try {
   await check('invalid presence input is rejected', async () => {
     assert.equal((await heartbeat('qa-one', {})).status, 400);
   });
+  await check('a reader who leaves stops being counted', async () => {
+    /* The TTL is the whole correctness story: a closed tab must fall out of
+       "N reading now" instead of haunting the count. Staleness is simulated by
+       aging the rows rather than sleeping out 90 seconds. */
+    await client.execute(`update presence_heartbeats set last_seen = last_seen - 300000`);
+    assert.equal((await heartbeat('qa-one')).status, 200);
+    assert.equal((await get(`/api/presence?postId=${postId}`)).status, 200);
+    // The one that just beat is fresh; the aged one is not.
+    const fresh = await (await get(`/api/presence?postId=${postId}`)).json();
+    assert.equal(fresh.readers, 1);
+    await client.execute(`update presence_heartbeats set last_seen = last_seen - 300000`);
+    const gone = await (await get(`/api/presence?postId=${postId}`)).json();
+    assert.equal(gone.readers, 0);
+  });
   await client.execute('DROP TABLE presence_heartbeats');
   await check('failed presence read stays unknown', async () => {
     const response = await get(`/api/presence?postId=${postId}`);

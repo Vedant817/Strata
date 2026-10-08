@@ -73,6 +73,11 @@ export const readerProfiles = sqliteTable('reader_profiles', {
   density: text('density', { enum: ['comfortable', 'compact', 'roomy'] })
     .notNull()
     .default('comfortable'),
+  /* Paper or ink, stored the same way depth is: the cookie is the device's
+     choice and this is what a *new* device inherits at sign-in. */
+  theme: text('theme', { enum: ['paper', 'ink'] })
+    .notNull()
+    .default('paper'),
   createdAt: integer('created_at').notNull().default(now),
 });
 

@@ -524,6 +524,65 @@ try {
     }
   }
 
+  /* ---- session and preferences: same browser, then the settings form ---- */
+  await pageA.goto(`${base}/studio`);
+  await pageA.waitForTimeout(300);
+  {
+    const signedIn = await pageA.locator('main').innerText();
+    check('same browser keeps the session across navigations', new RegExp(`writing as @${evidence.notes.handleA}`, 'i').test(signedIn), { handle: evidence.notes.handleA });
+  }
+  await pageA.goto(`${base}/settings`);
+  await pageA.waitForTimeout(300);
+  {
+    const radio = pageA.locator('input[name="theme"][value="ink"]');
+    check('settings page offers the account preferences', await radio.count() === 1);
+    await radio.check();
+    await pageA.getByRole('button', { name: 'Save settings' }).click();
+    await pageA.waitForLoadState('load');
+    await pageA.waitForTimeout(300);
+    check('settings save confirms on the page', /saved/i.test(await pageA.locator('main').innerText()));
+    await pageA.reload();
+    await pageA.waitForTimeout(300);
+    const afterReload = await pageA.evaluate(() => ({
+      theme: document.documentElement.dataset.theme,
+      checked: document.querySelector('input[name="theme"][value="ink"]')?.checked,
+    }));
+    check('a saved preference survives a reload in the same browser', afterReload.theme === 'ink' && afterReload.checked === true, afterReload);
+  }
+
+  /* ---- live presence: two browsers on one article ----------------------- */
+  /* Close the phone first: its heartbeat stays inside the 90s window, and an
+     exact count would otherwise be a race against a tab nobody is testing. */
+  await pagePhone.close().catch(() => {});
+  await pageA.goto(article);
+  await pageA.waitForTimeout(300);
+  await pageB.goto(article);
+  await pageB.waitForTimeout(700);
+  {
+    const readPresence = (page) => page.evaluate(() => document.querySelector('[data-presence]')?.textContent ?? '');
+    const bText = await readPresence(pageB);
+    const bCount = Number(/(\d+) reading now/.exec(bText)?.[1] ?? 0);
+    /* The exact number is whoever else has the article open — a closed tab's
+       heartbeat legitimately lives for the TTL — so assert the invariant: at
+       least these two browsers are counted, and the number is consistent. */
+    check('a second browser appears in the live reader count', bCount >= 2, { b: bText });
+    /* A beats on a 30s timer; nudge its heartbeat so the check does not wait. */
+    await pageA.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await pageA.waitForTimeout(900);
+    const aText = await readPresence(pageA);
+    const aCount = Number(/(\d+) reading now/.exec(aText)?.[1] ?? 0);
+    check('the first browser sees the same live count', aCount === bCount && aCount >= 2, { a: aText, b: bText });
+    const beatResponse = await pageA.evaluate(async () => {
+      const res = await fetch('/api/presence', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ postId: document.querySelector('[data-post-id]')?.getAttribute('data-post-id') }),
+      });
+      return res.json();
+    });
+    check('the presence heartbeat reports the live count', beatResponse.readers === bCount, beatResponse);
+  }
+
   check('no uncaught page errors across the run', evidence.errors.length === 0, evidence.errors);
   check('no console errors across the run', evidence.consoleErrors.length === 0, evidence.consoleErrors);
 } catch (error) {

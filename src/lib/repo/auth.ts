@@ -14,7 +14,7 @@
 import { and, desc, eq, gt, isNull, lt, or } from 'drizzle-orm';
 import type { AstroCookies } from 'astro';
 import { readyDb } from '../db';
-import { DEPTH_COOKIE, DENSITY_COOKIE, type Depth, type Density } from '../prefs';
+import { DEPTH_COOKIE, DENSITY_COOKIE, THEME_COOKIE, type Depth, type Density, type Theme } from '../prefs';
 import { handleClaims, sessions, users } from '../db/schema';
 import { nanoid } from '../ids';
 import { claimAnonNotes } from './annotations';
@@ -238,10 +238,19 @@ export async function redeemHandleClaim(
   // resetting to the default the moment they claim a handle.
   const depth = cookies.get(DEPTH_COOKIE)?.value as Depth | undefined;
   const density = cookies.get(DENSITY_COOKIE)?.value as Density | undefined;
-  if (depth || density) {
-    const { saveProfile } = await import('./readerProfile');
-    await saveProfile(userId, { ...(depth ? { depth } : {}), ...(density ? { density } : {}) });
+  const theme = cookies.get(THEME_COOKIE)?.value as Theme | undefined;
+  const { saveProfile, seedDevicePrefs } = await import('./readerProfile');
+  if (depth || density || theme) {
+    await saveProfile(userId, {
+      ...(depth ? { depth } : {}),
+      ...(density ? { density } : {}),
+      ...(theme ? { theme } : {}),
+    });
   }
+  /* And the other direction: a different browser signing in inherits what the
+     account already knows. Without this the profile was a write-only memory —
+     the claiming device kept its cookies, and every other device got defaults. */
+  await seedDevicePrefs(userId, cookies);
 
   return { ok: true, handle: claim.handle, notesClaimed };
 }

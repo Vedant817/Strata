@@ -311,6 +311,12 @@ export async function loginVerify(input: {
     .set({ counter: signCount, lastUsedAt: new Date() })
     .where(eq(passkeys.id, key.id));
   await createSession(key.userId, input.cookies);
+  /* Same moment, same rule as the claim path: signing in on a new browser must
+     bring the account's preferences with it. */
+  {
+    const { seedDevicePrefs } = await import('../repo/readerProfile');
+    await seedDevicePrefs(key.userId, input.cookies);
+  }
 
   return { ok: true, value: { userId: key.userId } };
 }

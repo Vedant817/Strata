@@ -98,7 +98,7 @@
       "passed": true,
       "detail": {
         "open": true,
-        "value": "Brutal private note muzwm9nk — typed with the keyboard."
+        "value": "Brutal private note muzyiahy — typed with the keyboard."
       }
     },
     {
@@ -134,7 +134,7 @@
       "passed": true,
       "detail": {
         "status": 201,
-        "id": "rbbgu3o178u4w5"
+        "id": "mpvulpe7d23di6"
       }
     },
     {
@@ -145,7 +145,7 @@
     {
       "label": "private note labelled \"Only you\" to its owner",
       "passed": true,
-      "detail": "COMMENT · ONLY YOU\n\nery team I have joined has had\n\nBrutal private note muzwm9nk — typed with the keyboard.\n\nQA-BRUTAL-A"
+      "detail": "COMMENT · ONLY YOU\n\nery team I have joined has had\n\nBrutal private note muzyiahy — typed with the keyboard.\n\nQA-BRUTAL-A"
     },
     {
       "label": "private note anchor painted on its sentence",
@@ -156,7 +156,7 @@
       "label": "public note created",
       "passed": true,
       "detail": {
-        "id": "tqwqy35xdhicn2"
+        "id": "1wkmki77nt69au"
       }
     },
     {
@@ -271,12 +271,12 @@
     {
       "label": "a stranger reply exposes the Report control",
       "passed": true,
-      "detail": "COMMENT\n\nBrutal reply muzwm9nk\n\nQA-BRUTAL-A-MUZWM9NK\n·\nJUST NOW\n·\nLINK\n\nREPORT"
+      "detail": "COMMENT\n\nBrutal reply muzyiahy\n\nQA-BRUTAL-A-MUZYIAHY\n·\nJUST NOW\n·\nLINK\n\nREPORT"
     },
     {
       "label": "my own reply shows controls without Report",
       "passed": true,
-      "detail": "COMMENT\n\nBrutal reply muzwm9nk\n\nQA-BRUTAL-A-MUZWM9NK\n·\nJUST NOW\n·\nLINK\n\nEDIT\nDELETE"
+      "detail": "COMMENT\n\nBrutal reply muzyiahy\n\nQA-BRUTAL-A-MUZYIAHY\n·\nJUST NOW\n·\nLINK\n\nEDIT\nDELETE"
     },
     {
       "label": "revision banner shows for ?rev=3",
@@ -356,7 +356,7 @@
       "label": "fork opens a different seedling of my own",
       "passed": true,
       "detail": {
-        "url": "/w/cache-invalidation-is-a-distributed-problem-fork-je7mx1",
+        "url": "/w/cache-invalidation-is-a-distributed-problem-fork-we6lsj",
         "isDifferentPost": true,
         "seedling": true,
         "ancestor": true
@@ -411,25 +411,72 @@
       "label": "promote opens the seedling in the editor",
       "passed": true,
       "detail": {
-        "url": "/studio/edit/brutal-fragment-muzwm9nk-grows-into-a-post-149dq6",
+        "url": "/studio/edit/brutal-fragment-muzyiahy-grows-into-a-post-lzrpif",
         "onEditor": true,
-        "title": "Brutal fragment muzwm9nk — grows into a post.",
-        "firstBlock": "                  Brutal fragment muzwm9nk — grows into a post.\n                "
+        "title": "Brutal fragment muzyiahy — grows into a post.",
+        "firstBlock": "                  Brutal fragment muzyiahy — grows into a post.\n                "
       }
     },
     {
       "label": "draft saves and stays private",
       "passed": true,
       "detail": {
-        "url": "/studio/edit/brutal-fragment-muzwm9nk-grows-into-a-post-149dq6"
+        "url": "/studio/edit/brutal-fragment-muzyiahy-grows-into-a-post-lzrpif"
       }
     },
     {
       "label": "published post is readable at its URL",
       "passed": true,
       "detail": {
-        "slug": "brutal-fragment-muzwm9nk-grows-into-a-post-149dq6",
+        "slug": "brutal-fragment-muzyiahy-grows-into-a-post-lzrpif",
         "status": 200
+      }
+    },
+    {
+      "label": "same browser keeps the session across navigations",
+      "passed": true,
+      "detail": {
+        "handle": "qa-brutal-a-muzyiahy"
+      }
+    },
+    {
+      "label": "settings page offers the account preferences",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "label": "settings save confirms on the page",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "label": "a saved preference survives a reload in the same browser",
+      "passed": true,
+      "detail": {
+        "theme": "ink",
+        "checked": true
+      }
+    },
+    {
+      "label": "a second browser appears in the live reader count",
+      "passed": true,
+      "detail": {
+        "b": " · 3 reading now"
+      }
+    },
+    {
+      "label": "the first browser sees the same live count",
+      "passed": true,
+      "detail": {
+        "a": " · 3 reading now",
+        "b": " · 3 reading now"
+      }
+    },
+    {
+      "label": "the presence heartbeat reports the live count",
+      "passed": true,
+      "detail": {
+        "readers": 3
       }
     },
     {
@@ -447,19 +494,19 @@
   "consoleErrors": [],
   "requests": [],
   "notes": {
-    "handleA": "qa-brutal-a-muzwm9nk",
-    "handleB": "qa-brutal-b-muzwm9nk",
+    "handleA": "qa-brutal-a-muzyiahy",
+    "handleB": "qa-brutal-b-muzyiahy",
     "quoteBlock": "b_qu_h",
-    "forkSlug": "/w/cache-invalidation-is-a-distributed-problem-fork-je7mx1",
+    "forkSlug": "/w/cache-invalidation-is-a-distributed-problem-fork-we6lsj",
     "editor": {
-      "url": "/studio/edit/brutal-fragment-muzwm9nk-grows-into-a-post-149dq6",
+      "url": "/studio/edit/brutal-fragment-muzyiahy-grows-into-a-post-lzrpif",
       "onEditor": true,
-      "title": "Brutal fragment muzwm9nk — grows into a post.",
-      "firstBlock": "                  Brutal fragment muzwm9nk — grows into a post.\n                "
+      "title": "Brutal fragment muzyiahy — grows into a post.",
+      "firstBlock": "                  Brutal fragment muzyiahy — grows into a post.\n                "
     },
     "published": {
-      "url": "/w/brutal-fragment-muzwm9nk-grows-into-a-post-149dq6",
-      "body": "Skip to content\nStrata\nWRITING\nTOPICS\nCONSTELLATIONS\nLISTS\nABOUT\nWRITE\nSEARCH⌘K\nINBOX\nAA\nSEEDLING\nEDIT DRAFT →\nOCTOBER 8, 2026\nREVISED 2× · TODAY\nBrutal post muzwm9nk\n\nWritten by the browser harness.\n"
+      "url": "/w/brutal-fragment-muzyiahy-grows-into-a-post-lzrpif",
+      "body": "Skip to content\nStrata\nWRITING\nTOPICS\nCONSTELLATIONS\nLISTS\nABOUT\nWRITE\nSEARCH⌘K\nINBOX\nAA\nSEEDLING\nEDIT DRAFT →\nOCTOBER 8, 2026\nREVISED 2× · TODAY\nBrutal post muzyiahy\n\nWritten by the browser harness.\n"
     },
     "publishedCodeColors": 0,
     "createdNotes": 4,

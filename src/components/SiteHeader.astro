@@ -403,6 +403,16 @@ const navLinks = links.filter((l) => l.href !== '/search');
       document.cookie = `${themeCookie}=${next};path=/;max-age=${YEAR};samesite=lax`;
       const meta = document.querySelector('meta[name="theme-color"]');
       if (meta) meta.setAttribute('content', next === 'ink' ? '#100f0d' : '#faf9f5');
+      /* The cookie above is what every page reads, so it is the whole feature
+         for this device. The account write is fire-and-forget: it exists so the
+         choice also reaches the reader's next browser at sign-in, and a slow or
+         failed write must never delay the click that already repainted. */
+      void fetch('/api/prefs', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ theme: next }),
+        keepalive: true,
+      }).catch(() => {});
     });
 
     const LABELS = { comfortable: 'aA', compact: 'A', roomy: 'aa' };
@@ -419,6 +429,12 @@ const navLinks = links.filter((l) => l.href !== '/search');
       root.dataset.density = next;
       document.cookie = `${densityCookie}=${next};path=/;max-age=${YEAR};samesite=lax`;
       paintDensity();
+      void fetch('/api/prefs', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ density: next }),
+        keepalive: true,
+      }).catch(() => {});
     });
   })();
 </script>

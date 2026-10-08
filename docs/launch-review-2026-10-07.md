@@ -110,10 +110,44 @@ the hidden command palette, `innerText` returning CSS-uppercased labels, and a
 race with the app's own post-save reload); all three are fixed in the harness,
 and the passing counts above are product behavior, not selectors.
 
+## Fourth sweep — sessions, preferences across browsers, and live presence
+
+The account-level half of preferences was one-directional for its whole life.
+Sign-in carried the browser's cookies *into* the profile and nothing ever
+carried the profile back *out*, so the settings page's promise — "They follow
+you to a new device once you have a handle" — was never implemented, and a
+reader who signed in on a phone got defaults with nothing on screen saying
+why. The theme had no account storage at all, so a reader who chose ink on
+their laptop and signed in on a phone got paper.
+
+- **P1 — A new device now inherits the account's preferences at sign-in.**
+  `seedDevicePrefs` runs on both sign-in paths (handle claim and passkey) and
+  writes depth, density and theme cookies **only where the device has none** —
+  so an explicit local choice is never overruled by a stale profile, and a
+  phone that signs in arrives on the reader's own settings. Migration 0021
+  adds `reader_profiles.theme`; the dial, theme and density controls now also
+  reach the account through `POST /api/prefs` (fire-and-forget; the cookie has
+  already applied, so the click never waits), and `/api/settings` accepts a
+  partial update so one preference does not reset the others on the way past.
+- **Real-time presence verified, not assumed.** Two real browser contexts on
+  one article each see the same live count, the count agrees with the
+  heartbeat endpoint, and the TTL is pinned: a reader who leaves stops being
+  counted (tested by aging the rows rather than sleeping out 90 seconds), and a
+  fresh beat counts again. The single-reader case stays silent by design — a
+  count of one is theatre, not presence.
+
+`scripts/check-session-prefs.ts` (`npm run test:session-prefs`) pins the whole
+matrix at the API level with three independent browser jars: same-browser
+persistence of session and preferences, sign-in carrying preferences onto the
+account, a new browser inheriting them, an explicit local choice surviving
+sign-in, the settings form writing both directions, and a used sign-in link
+being un-replayable from another browser.
+
 Gates after this round: typecheck 0 errors, design lint clean, build, anchors
 14/0, repeats 10/0, note boundaries, annotation privacy 27/0, launch runtime
-8/0 including the preferences regression, and 64/64 cursor-driven browser
-assertions with no console or page errors.
+9/0 including the preferences regression and the presence TTL, session/prefs
+11/0, and 71/71 cursor-driven browser assertions with no console or page
+errors.
 
 ## Reproduced defects repaired in this sweep
 
