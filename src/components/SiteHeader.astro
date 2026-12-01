@@ -247,11 +247,19 @@ const navLinks = links;
         posts = null;
       }
     }
-    if ('requestIdleCallback' in window) {
-      requestIdleCallback(() => warm(), { timeout: 4000 });
-    } else {
-      setTimeout(warm, 1500);
-    }
+    // Never compete with initial LCP/font fetches; pre-warm on pointer/focus intent
+    // or once the page has finished loading and sits idle.
+    trigger.addEventListener('pointerenter', () => void warm(), { once: true });
+    trigger.addEventListener('focus', () => void warm(), { once: true });
+    const scheduleWarm = () => {
+      if ('requestIdleCallback' in window) {
+        requestIdleCallback(() => void warm(), { timeout: 2500 });
+      } else {
+        setTimeout(() => void warm(), 800);
+      }
+    };
+    if (document.readyState === 'complete') scheduleWarm();
+    else window.addEventListener('load', scheduleWarm, { once: true });
 
     let items = []; // rendered rows: {label, hint, href}
     let active = -1;
@@ -454,18 +462,19 @@ const navLinks = links;
       };
       return (val) => {
         latest = val;
-        flush();
+        // Let the synchronous visual repaint land before kicking off network I/O.
+        setTimeout(flush, 0);
       };
     };
     const syncTheme = queuePref('theme');
     const syncDensity = queuePref('density');
+    const themeColorMeta = document.querySelector('meta[name="theme-color"]');
 
     document.querySelector('[data-theme-toggle]')?.addEventListener('click', () => {
       const next = root.dataset.theme === 'ink' ? 'paper' : 'ink';
       root.dataset.theme = next;
       document.cookie = `${themeCookie}=${next};path=/;max-age=${YEAR};samesite=lax`;
-      const meta = document.querySelector('meta[name="theme-color"]');
-      if (meta) meta.setAttribute('content', next === 'ink' ? '#100f0d' : '#faf9f5');
+      if (themeColorMeta) themeColorMeta.setAttribute('content', next === 'ink' ? '#100f0d' : '#faf9f5');
       /* The cookie above is what every page reads, so it is the whole feature
          for this device. The account write is fire-and-forget: it exists so the
          choice also reaches the reader's next browser at sign-in, and a slow or

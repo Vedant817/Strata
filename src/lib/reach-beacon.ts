@@ -60,18 +60,24 @@ export default function installReachBeacon(
     { rootMargin: '0px 0px -35% 0px', threshold: 0.01 },
   );
 
-  for (const block of blocks) observer.observe(block);
+  const start = () => {
+    for (const block of blocks) observer.observe(block);
+    timer = window.setInterval(() => flush(false), flushMs);
+  };
+  if (document.readyState === 'complete') start();
+  else window.addEventListener('load', start, { once: true });
 
-  timer = window.setInterval(() => flush(false), flushMs);
   const onHide = () => flush(true);
-  window.addEventListener('pagehide', onHide);
-  document.addEventListener('visibilitychange', () => {
+  const onVis = () => {
     if (document.visibilityState === 'hidden') flush(true);
-  });
+  };
+  window.addEventListener('pagehide', onHide);
+  document.addEventListener('visibilitychange', onVis);
 
   return () => {
     observer.disconnect();
     if (timer) window.clearInterval(timer);
     window.removeEventListener('pagehide', onHide);
+    document.removeEventListener('visibilitychange', onVis);
   };
 }

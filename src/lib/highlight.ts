@@ -143,7 +143,10 @@ const INK = {
 const HOLDER = globalThis as unknown as {
   __strataHighlighterV2?: Promise<Highlighter>;
   __strataLanguageLoadsV2?: Map<string, Promise<void>>;
+  __strataHighlightCacheV1?: Map<string, Highlighted>;
 };
+
+const MAX_HIGHLIGHT_CACHE = 256;
 
 function getHighlighter(): Promise<Highlighter> {
   HOLDER.__strataHighlighterV2 ??= createHighlighter({
@@ -215,23 +218,39 @@ export async function highlightCode(
   rawLang: string | undefined,
 ): Promise<Highlighted> {
   const lang = normaliseLang(rawLang);
+  if (lang === 'text' || !CODE_LANGUAGES.some((item) => item.value === lang)) {
+    const plain = escapeHtml(code);
+    return { paper: plain, ink: plain, lang: 'text', plain };
+  }
+  const cache = (HOLDER.__strataHighlightCacheV1 ??= new Map());
+  const cacheKey = `${lang}\0${code}`;
+  const cached = cache.get(cacheKey);
+  if (cached) {
+    // Touch entry for simple LRU ordering.
+    cache.delete(cacheKey);
+    cache.set(cacheKey, cached);
+    return cached;
+  }
   const plain = escapeHtml(code);
   try {
-    if (lang === 'text' || !CODE_LANGUAGES.some((item) => item.value === lang)) {
-      return { paper: plain, ink: plain, lang: 'text', plain };
-    }
     await preloadCodeLanguages([lang]);
     const hl = await getHighlighter();
     if (!hl.getLoadedLanguages().includes(lang)) {
       return { paper: plain, ink: plain, lang: 'text', plain };
     }
     const common = { lang, transformers: [] };
-    return {
+    const result: Highlighted = {
       paper: innerCode(hl.codeToHtml(code, { ...common, theme: 'strata-paper' })),
       ink: innerCode(hl.codeToHtml(code, { ...common, theme: 'strata-ink' })),
       lang,
       plain,
     };
+    if (cache.size >= MAX_HIGHLIGHT_CACHE) {
+      const oldest = cache.keys().next().value;
+      if (oldest !== undefined) cache.delete(oldest);
+    }
+    cache.set(cacheKey, result);
+    return result;
   } catch (err) {
     console.error('[strata] highlight failed:', err);
     return { paper: plain, ink: plain, lang: 'text', plain };
