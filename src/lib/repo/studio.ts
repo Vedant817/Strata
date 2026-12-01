@@ -108,36 +108,29 @@ export async function myPostHealth(authorId: string): Promise<PostHealth[]> {
       title: posts.title,
       status: posts.status,
       lastReviewedAt: posts.lastReviewedAt,
+      versionCount: sql<number>`(select count(*) from ${postVersions} where ${postVersions.postId} = ${posts.id})`,
+      notes: sql<number>`(select count(*) from ${annotations} where ${annotations.postId} = ${posts.id} and ${annotations.status} = 'visible')`,
+      openAsks: sql<number>`(select count(*) from ${asks} where ${asks.postId} = ${posts.id} and ${asks.answer} = '')`,
     })
     .from(posts)
     .where(eq(posts.authorId, authorId))
     .orderBy(desc(posts.updatedAt));
 
-  const out: PostHealth[] = [];
-  for (const p of own) {
-    const [versions] = await database
-      .select({ n: sql<number>`count(*)` })
-      .from(postVersions)
-      .where(eq(postVersions.postId, p.id));
-    const [noteRows] = await database
-      .select({ n: sql<number>`count(*)` })
-      .from(annotations)
-      .where(and(eq(annotations.postId, p.id), eq(annotations.status, 'visible')));
-    const [askRows] = await database
-      .select({ n: sql<number>`count(*)` })
-      .from(asks)
-      .where(and(eq(asks.postId, p.id), eq(asks.answer, '')));
-    const staleDays = p.lastReviewedAt ? Math.floor((Date.now() - p.lastReviewedAt) / 86_400_000) : null;
-    out.push({
-      ...p,
-      versionCount: Number(versions?.n ?? 0),
-      notes: Number(noteRows?.n ?? 0),
-      openAsks: Number(askRows?.n ?? 0),
-      staleDays,
-    });
-  }
-  // Most neglected first: unanswered questions, then stalest review.
-  return out.sort((a, b) => b.openAsks - a.openAsks || (b.staleDays ?? 0) - (a.staleDays ?? 0));
+  const now = Date.now();
+  return own
+    .map((p) => ({
+      id: p.id,
+      slug: p.slug,
+      title: p.title,
+      status: p.status,
+      lastReviewedAt: p.lastReviewedAt,
+      versionCount: Number(p.versionCount ?? 0),
+      notes: Number(p.notes ?? 0),
+      openAsks: Number(p.openAsks ?? 0),
+      staleDays: p.lastReviewedAt ? Math.floor((now - p.lastReviewedAt) / 86_400_000) : null,
+    }))
+    // Most neglected first: unanswered questions, then stalest review.
+    .sort((a, b) => b.openAsks - a.openAsks || (b.staleDays ?? 0) - (a.staleDays ?? 0));
 }
 
 /** Questions readers asked that this post could not answer. */

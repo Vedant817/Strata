@@ -155,6 +155,57 @@ export interface ListWithItems {
   }>;
 }
 
+type Database = Awaited<ReturnType<typeof readyDb>>;
+
+async function fetchPublicListItems(
+  database: Database,
+  listIds: string[],
+): Promise<Map<string, ListWithItems['items']>> {
+  const byList = new Map<string, ListWithItems['items']>();
+  if (listIds.length === 0) return byList;
+
+  const rows = await database
+    .select({
+      listId: readingListItems.listId,
+      ordinal: readingListItems.ordinal,
+      note: readingListItems.note,
+      slug: posts.slug,
+      title: posts.title,
+      dek: posts.dek,
+      status: posts.status,
+      publishedAt: posts.publishedAt,
+      readingMinutes: readingMinutes,
+      authorName: users.displayName,
+    })
+    .from(readingListItems)
+    .innerJoin(posts, eq(readingListItems.postId, posts.id))
+    .innerJoin(users, eq(posts.authorId, users.id))
+    .where(and(inArray(readingListItems.listId, listIds), eq(posts.visibility, 'public'), sql`${posts.publishedAt} is not null`))
+    .orderBy(readingListItems.ordinal);
+
+  for (const r of rows) {
+    let items = byList.get(r.listId);
+    if (!items) {
+      items = [];
+      byList.set(r.listId, items);
+    }
+    items.push({
+      ordinal: r.ordinal,
+      note: r.note,
+      post: {
+        slug: r.slug,
+        title: r.title,
+        dek: r.dek,
+        status: r.status,
+        publishedAt: r.publishedAt,
+        readingMinutes: Number(r.readingMinutes ?? 1),
+        authorName: r.authorName,
+      },
+    });
+  }
+  return byList;
+}
+
 export async function listReadingLists(): Promise<ListWithItems[]> {
   const database = await readyDb();
   const lists = await database
@@ -173,47 +224,13 @@ export async function listReadingLists(): Promise<ListWithItems[]> {
     .where(eq(readingLists.isPublic, true))
     .orderBy(readingLists.createdAt);
 
-  const out: ListWithItems[] = [];
-  for (const list of lists) {
-    const rows = await database
-      .select({
-        ordinal: readingListItems.ordinal,
-        note: readingListItems.note,
-        slug: posts.slug,
-        title: posts.title,
-        dek: posts.dek,
-        status: posts.status,
-        publishedAt: posts.publishedAt,
-        readingMinutes: readingMinutes,
-        authorName: users.displayName,
-      })
-      .from(readingListItems)
-      .innerJoin(posts, eq(readingListItems.postId, posts.id))
-      .innerJoin(users, eq(posts.authorId, users.id))
-      .where(and(eq(readingListItems.listId, list.id), eq(posts.visibility, 'public'), sql`${posts.publishedAt} is not null`))
-      .orderBy(readingListItems.ordinal);
-
-    const items = rows.map((r) => ({
-      ordinal: r.ordinal,
-      note: r.note,
-      post: {
-        slug: r.slug,
-        title: r.title,
-        dek: r.dek,
-        status: r.status,
-        publishedAt: r.publishedAt,
-        readingMinutes: Number(r.readingMinutes ?? 1),
-        authorName: r.authorName,
-      },
-    }));
-    out.push({
-      ...list,
-      isPublic: Boolean(list.isPublic),
-      hasShareLink: Boolean(list.shareToken),
-      items,
-    });
-  }
-  return out;
+  const itemsByList = await fetchPublicListItems(database, lists.map((l) => l.id));
+  return lists.map((list) => ({
+    ...list,
+    isPublic: Boolean(list.isPublic),
+    hasShareLink: Boolean(list.shareToken),
+    items: itemsByList.get(list.id) ?? [],
+  }));
 }
 
 /**
@@ -303,8 +320,31 @@ export async function listReadingLists(): Promise<ListWithItems[]> {
 }
 
 export async function getReadingList(slug: string): Promise<ListWithItems | null> {
-  const all = await listReadingLists();
-  return all.find((l) => l.slug === slug) ?? null;
+  const database = await readyDb();
+  const [list] = await database
+    .select({
+      id: readingLists.id,
+      slug: readingLists.slug,
+      title: readingLists.title,
+      description: readingLists.description,
+      ownerHandle: users.handle,
+      ownerId: readingLists.ownerId,
+      isPublic: readingLists.isPublic,
+      shareToken: readingLists.shareToken,
+    })
+    .from(readingLists)
+    .innerJoin(users, eq(readingLists.ownerId, users.id))
+    .where(and(eq(readingLists.isPublic, true), eq(readingLists.slug, slug)))
+    .limit(1);
+  if (!list) return null;
+
+  const itemsByList = await fetchPublicListItems(database, [list.id]);
+  return {
+    ...list,
+    isPublic: Boolean(list.isPublic),
+    hasShareLink: Boolean(list.shareToken),
+    items: itemsByList.get(list.id) ?? [],
+  };
 }
 
 /**
@@ -416,27 +456,108 @@ export interface Neighbourhood {
 }
 
 export async function getNeighbourhood(postId: string): Promise<Neighbourhood | null> {
-  const { nodes, edges } = await getGraph();
+  const database = await readyDb();
+  const [linkRows, forkRows] = await Promise.all([
+    database
+      .select()
+      .from(postLinks)
+      .where(or(eq(postLinks.fromPostId, postId), eq(postLinks.toPostId, postId))),
+    database
+      .select({ id: posts.id, forkedFromId: posts.forkedFromId })
+      .from(posts)
+      .where(
+        and(
+          eq(posts.visibility, 'public'),
+          sql`${posts.publishedAt} is not null`,
+          or(eq(posts.id, postId), eq(posts.forkedFromId, postId)),
+        ),
+      ),
+  ]);
+
+  const candidateIds = new Set<string>([postId]);
+  for (const l of linkRows) {
+    candidateIds.add(l.fromPostId);
+    candidateIds.add(l.toPostId);
+  }
+  for (const f of forkRows) {
+    candidateIds.add(f.id);
+    if (f.forkedFromId) candidateIds.add(f.forkedFromId);
+  }
+
+  const postRows = await database
+    .select({
+      id: posts.id,
+      slug: posts.slug,
+      title: posts.title,
+      status: posts.status,
+      publishedAt: posts.publishedAt,
+      authorHandle: users.handle,
+      authorName: users.displayName,
+      versionCount,
+      forkedFromId: posts.forkedFromId,
+    })
+    .from(posts)
+    .innerJoin(users, eq(posts.authorId, users.id))
+    .where(and(inArray(posts.id, [...candidateIds]), eq(posts.visibility, 'public'), sql`${posts.publishedAt} is not null`))
+    .orderBy(asc(posts.publishedAt));
+
+  const allCandidates: GraphNode[] = postRows.map((p) => ({
+    id: p.id,
+    slug: p.slug,
+    title: p.title,
+    status: p.status,
+    authorHandle: p.authorHandle,
+    authorName: p.authorName,
+    publishedAt: p.publishedAt,
+    versionCount: Number(p.versionCount ?? 1),
+    forks: p.forkedFromId ? 1 : 0,
+  }));
+
+  const candidateSet = new Set(allCandidates.map((n) => n.id));
+  if (!candidateSet.has(postId)) return null;
+
+  const rawEdges: Array<{ from: string; to: string; type: GraphEdge['type'] }> = [];
+  for (const l of linkRows) {
+    if (!candidateSet.has(l.fromPostId) || !candidateSet.has(l.toPostId)) continue;
+    rawEdges.push({ from: l.fromPostId, to: l.toPostId, type: l.type });
+  }
+  for (const f of forkRows) {
+    if (!f.forkedFromId) continue;
+    if ((f.id === postId || f.forkedFromId === postId) && candidateSet.has(f.id) && candidateSet.has(f.forkedFromId)) {
+      rawEdges.push({ from: f.id, to: f.forkedFromId, type: 'fork_of' });
+    }
+  }
+
+  const involvedIds = new Set<string>([postId]);
+  for (const e of rawEdges) {
+    involvedIds.add(e.from);
+    involvedIds.add(e.to);
+  }
+
+  // Publication order, which is what the diagram's axis means, and it also
+  // keeps the focal post in the middle of the timeline rather than wherever a
+  // traversal happened to put it.
+  const nodes = allCandidates.filter((n) => involvedIds.has(n.id));
   const self = nodes.find((n) => n.id === postId);
   if (!self) return null;
 
+  const index = new Map(nodes.map((n, i) => [n.id, i]));
+  const edges: GraphEdge[] = rawEdges.map((e) => ({
+    from: e.from,
+    to: e.to,
+    type: e.type,
+    fromIndex: index.get(e.from)!,
+    toIndex: index.get(e.to)!,
+  }));
   const mine = edges.filter((e) => e.from === postId);
   const theirs = edges.filter((e) => e.to === postId);
-  const involved = new Set<string>([postId]);
-  for (const e of [...mine, ...theirs]) {
-    involved.add(e.from);
-    involved.add(e.to);
-  }
 
   return {
     node: self,
     leansOn: mine,
     isLeanedOn: theirs,
     edges: [...mine, ...theirs],
-    // Publication order, which is what the diagram's axis means, and it also
-    // keeps the focal post in the middle of the timeline rather than wherever a
-    // traversal happened to put it.
-    nodes: nodes.filter((n) => involved.has(n.id)),
+    nodes,
   };
 }
 

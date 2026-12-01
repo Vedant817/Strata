@@ -114,12 +114,17 @@ export async function getPostHighlights(
   postId: string,
   anonId: string,
   userId: string | null,
-): Promise<{ blockId: string; text: string }[]> {
+): Promise<{ postId: string; blockId: string; text: string; createdAt: number }[]> {
   const database = await readyDb();
   const key = `a:${anonId}`;
   const who = ownedBy(key, userId);
   return database
-    .select({ blockId: highlights.blockId, text: highlights.text })
+    .select({
+      postId: highlights.postId,
+      blockId: highlights.blockId,
+      text: highlights.text,
+      createdAt: highlights.createdAt,
+    })
     .from(highlights)
     .where(and(eq(highlights.postId, postId), who))
     .orderBy(desc(highlights.createdAt));

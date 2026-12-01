@@ -159,6 +159,22 @@ export async function getVersions(postId: string) {
     .orderBy(desc(postVersions.versionNumber));
 }
 
+/** Version metadata without historical body blobs, for article headers/logs. */
+export async function getVersionHistory(postId: string) {
+  const database = await readyDb();
+  return database
+    .select({
+      id: postVersions.id,
+      versionNumber: postVersions.versionNumber,
+      changeSummary: postVersions.changeSummary,
+      createdAt: postVersions.createdAt,
+      isMajor: postVersions.isMajor,
+    })
+    .from(postVersions)
+    .where(eq(postVersions.postId, postId))
+    .orderBy(desc(postVersions.versionNumber));
+}
+
 export async function getVersionByNumber(postId: string, versionNumber: number) {
   const database = await readyDb();
   const rows = await database
@@ -190,10 +206,11 @@ export interface RevisionView {
 export async function getRevisionView(
   postId: string,
   versionNumber?: number,
+  knownPost?: PostWithBody | null,
 ): Promise<RevisionView | null> {
   const target = versionNumber
     ? await getVersionByNumber(postId, versionNumber)
-    : (await getPostById(postId))?.version ?? null;
+    : knownPost?.version ?? (await getPostById(postId))?.version ?? null;
   if (!target) return null;
 
   const previous = await getPreviousVersion(postId, target.versionNumber);
@@ -204,38 +221,39 @@ export async function getRevisionView(
   };
 }
 
-export async function getAdjacent(postId: string) {
+export async function getAdjacent(postId: string, knownPost?: PostWithBody | null) {
   const database = await readyDb();
-  const post = await getPostById(postId);
+  const post = knownPost ?? (await getPostById(postId));
   if (!post?.publishedAt) return { newer: null, older: null };
 
-  const [newer] = await database
-    .select({ slug: posts.slug, title: posts.title })
-    .from(posts)
-    .where(
-      and(
-        eq(posts.authorId, post.authorId),
-        eq(posts.visibility, 'public'),
-        ne(posts.id, postId),
-        sql`${posts.publishedAt} > ${post.publishedAt}`,
-      ),
-    )
-    .orderBy(asc(posts.publishedAt))
-    .limit(1);
-
-  const [older] = await database
-    .select({ slug: posts.slug, title: posts.title })
-    .from(posts)
-    .where(
-      and(
-        eq(posts.authorId, post.authorId),
-        eq(posts.visibility, 'public'),
-        ne(posts.id, postId),
-        sql`${posts.publishedAt} < ${post.publishedAt}`,
-      ),
-    )
-    .orderBy(desc(posts.publishedAt))
-    .limit(1);
+  const [[newer], [older]] = await Promise.all([
+    database
+      .select({ slug: posts.slug, title: posts.title })
+      .from(posts)
+      .where(
+        and(
+          eq(posts.authorId, post.authorId),
+          eq(posts.visibility, 'public'),
+          ne(posts.id, postId),
+          sql`${posts.publishedAt} > ${post.publishedAt}`,
+        ),
+      )
+      .orderBy(asc(posts.publishedAt))
+      .limit(1),
+    database
+      .select({ slug: posts.slug, title: posts.title })
+      .from(posts)
+      .where(
+        and(
+          eq(posts.authorId, post.authorId),
+          eq(posts.visibility, 'public'),
+          ne(posts.id, postId),
+          sql`${posts.publishedAt} < ${post.publishedAt}`,
+        ),
+      )
+      .orderBy(desc(posts.publishedAt))
+      .limit(1),
+  ]);
 
   return { newer: newer ?? null, older: older ?? null };
 }
@@ -710,13 +728,15 @@ export async function suggestLinks(postId: string, authorId: string, limit = 5):
   for (const w of wordOf(ownText)) ownCounts.set(w, (ownCounts.get(w) ?? 0) + 1);
 
   const others = await database
-    .select({ slug: posts.slug, body: postVersions.body })
+    .select({ id: posts.id, slug: posts.slug, title: posts.title, dek: posts.dek, body: postVersions.body })
     .from(posts)
     .innerJoin(postVersions, eq(posts.currentVersionId, postVersions.id))
     .where(and(eq(posts.visibility, 'public'), sql`${posts.publishedAt} is not null`));
   const docFreq = new Map<string, number>();
   const bodies = new Map<string, string>();
+  const metaBySlug = new Map<string, { id: string; title: string; dek: string }>();
   for (const o of others) {
+    metaBySlug.set(o.slug, { id: o.id, title: o.title, dek: o.dek });
     const text = parseBody(o.body).map((b) => blockToPlainText(b)).join(' ');
     bodies.set(o.slug, text);
     for (const w of new Set(wordOf(text))) docFreq.set(w, (docFreq.get(w) ?? 0) + 1);
@@ -739,21 +759,21 @@ export async function suggestLinks(postId: string, authorId: string, limit = 5):
   const weights = new Map(ranked.map((s) => [s.w, s.weight]));
   if (display.length < 2) return [];
 
-  const outIds = await database
-    .select({ id: postLinks.toPostId })
-    .from(postLinks)
-    .where(eq(postLinks.fromPostId, postId));
-  const inIds = await database
-    .select({ id: postLinks.fromPostId })
-    .from(postLinks)
-    .where(eq(postLinks.toPostId, postId));
+  const [outIds, inIds, [self]] = await Promise.all([
+    database.select({ id: postLinks.toPostId }).from(postLinks).where(eq(postLinks.fromPostId, postId)),
+    database.select({ id: postLinks.fromPostId }).from(postLinks).where(eq(postLinks.toPostId, postId)),
+    database.select({ slug: posts.slug }).from(posts).where(eq(posts.id, postId)).limit(1),
+  ]);
+  const linkedIds = [...new Set([...outIds, ...inIds].map((r) => r.id))];
   const linkedSlugs = new Set<string>();
-  for (const r of [...outIds, ...inIds]) {
-    const [p] = await database.select({ slug: posts.slug }).from(posts).where(eq(posts.id, r.id)).limit(1);
-    if (p) linkedSlugs.add(p.slug);
+  if (linkedIds.length > 0) {
+    const linkedRows = await database
+      .select({ slug: posts.slug })
+      .from(posts)
+      .where(inArray(posts.id, linkedIds));
+    for (const p of linkedRows) linkedSlugs.add(p.slug);
   }
 
-  const [self] = await database.select({ slug: posts.slug }).from(posts).where(eq(posts.id, postId)).limit(1);
   const out: LinkSuggestion[] = [];
   for (const o of others) {
     if (o.slug === self?.slug || linkedSlugs.has(o.slug)) continue;
@@ -764,11 +784,7 @@ export async function suggestLinks(postId: string, authorId: string, limit = 5):
     // "suggestions" are coincidences wearing a trench coat.
     if (score < 2.0) continue;
     shared.sort((a, b) => (weights.get(b) ?? 0) - (weights.get(a) ?? 0));
-    const [meta] = await database
-      .select({ id: posts.id, title: posts.title, dek: posts.dek })
-      .from(posts)
-      .where(eq(posts.slug, o.slug))
-      .limit(1);
+    const meta = metaBySlug.get(o.slug);
     if (!meta) continue;
     out.push({ postId: meta.id, slug: o.slug, title: meta.title, dek: meta.dek, shared: shared.slice(0, 4), score });
     if (out.length >= limit * 2) break;
@@ -781,33 +797,29 @@ export async function getLineage(postId: string) {
   const database = await readyDb();
   const ancestors: Array<{ depth: number; slug: string; title: string; dek: string }> = [];
 
-  let cursor: string | null = postId;
+  const [[self], descendants] = await Promise.all([
+    database.select({ forkedFromId: posts.forkedFromId }).from(posts).where(eq(posts.id, postId)).limit(1),
+    database
+      .select({ slug: posts.slug, title: posts.title, dek: posts.dek, id: posts.id })
+      .from(posts)
+      .where(eq(posts.forkedFromId, postId))
+      .limit(20),
+  ]);
+
+  let cursor: string | null = self?.forkedFromId ?? null;
   let depth = 0;
   while (cursor && depth < 12) {
     const parentRows = await database
-      .select({ forkedFromId: posts.forkedFromId })
+      .select({ slug: posts.slug, title: posts.title, dek: posts.dek, forkedFromId: posts.forkedFromId })
       .from(posts)
       .where(eq(posts.id, cursor))
       .limit(1);
-    const parentId: string | null = parentRows[0]?.forkedFromId ?? null;
-    if (!parentId) break;
-    const parentRows2 = await database
-      .select({ slug: posts.slug, title: posts.title, dek: posts.dek })
-      .from(posts)
-      .where(eq(posts.id, parentId))
-      .limit(1);
-    const parent = parentRows2[0];
+    const parent = parentRows[0];
     if (!parent) break;
     depth += 1;
     ancestors.unshift({ depth, slug: parent.slug, title: parent.title, dek: parent.dek });
-    cursor = parentId;
+    cursor = parent.forkedFromId;
   }
-
-  const descendants = await database
-    .select({ slug: posts.slug, title: posts.title, dek: posts.dek, id: posts.id })
-    .from(posts)
-    .where(eq(posts.forkedFromId, postId))
-    .limit(20);
 
   return { ancestors, descendants };
 }
