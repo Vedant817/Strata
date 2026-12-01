@@ -1,4 +1,3 @@
-import type { EcKeyFormat } from './webauthn-types';
 /**
  * A deliberately small CBOR reader for WebAuthn.
  *

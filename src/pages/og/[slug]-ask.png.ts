@@ -1,5 +1,5 @@
 import type { APIRoute } from 'astro';
-import { getPostBySlug } from '../../lib/repo/posts';
+import { getPostBySlug, getVersionByNumber } from '../../lib/repo/posts';
 import { retrievePassages } from '../../lib/repo/ask';
 import { citationCard } from '../../lib/citation-card';
 import { renderShareCard } from '../../lib/og';
@@ -19,9 +19,16 @@ export const GET: APIRoute = async ({ params, url }) => {
   }
 
   const post = await getPostBySlug(slug);
-  if (!post) return new Response(null, { status: 404, statusText: 'Not found' });
+  if (!post || !post.publishedAt || post.visibility === 'private') {
+    return new Response(null, { status: 404, statusText: 'Not found' });
+  }
 
-  const passages = await retrievePassages(post.id, question);
+  const requestedRev = Number(url.searchParams.get('rev') ?? '');
+  const version = Number.isInteger(requestedRev) && requestedRev > 0
+    ? await getVersionByNumber(post.id, requestedRev)
+    : null;
+
+  const passages = await retrievePassages(post.id, question, 3, version?.id);
   const card = citationCard({
     question,
     postTitle: post.title,

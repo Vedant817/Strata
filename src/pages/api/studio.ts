@@ -2,7 +2,8 @@ import type { APIRoute } from 'astro';
 import { z } from 'zod';
 import { getIdentity } from '../../lib/repo/auth';
 import { addCapture, promoteCapture, setCaptureState, type CaptureState } from '../../lib/repo/studio';
-import { addLink, getPostById, getPostBySlug, markReviewed } from '../../lib/repo/posts';
+import { addLink, createPost, getPostById, getPostBySlug, markReviewed } from '../../lib/repo/posts';
+import { nanoid } from '../../lib/ids';
 import { safeReturnTo } from '../../lib/note-actions';
 import { humanIssues } from '../../lib/validation';
 
@@ -62,7 +63,12 @@ const schema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('add-block'),
     postId: z.string().min(1),
-    blockType: z.enum(['paragraph', 'heading', 'quote', 'code', 'list', 'callout']),
+    blockType: z.enum(['paragraph', 'heading', 'quote', 'code', 'list', 'callout', 'interactive']),
+    returnTo: z.string().optional(),
+  }),
+  z.object({
+    action: z.literal('new-draft'),
+    title: z.string().trim().max(200).optional(),
     returnTo: z.string().optional(),
   }),
   z.object({
@@ -149,6 +155,26 @@ export const POST: APIRoute = async ({ request, cookies, redirect, url }) => {
     const profile = await refreshVoice(identity.userId);
     if (!profile) target.searchParams.set('studioError', 'Nothing published to learn a voice from yet.');
     return redirect(profile ? back : target.pathname + target.search, 303);
+  }
+
+  if (input.action === 'new-draft') {
+    const title = input.title?.trim() || 'Untitled draft';
+    const slugBase = title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 60);
+    const slug = `${slugBase || 'draft'}-${nanoid().slice(0, 6)}`;
+    await createPost({
+      slug,
+      title,
+      authorId: identity.userId,
+      body: [{ id: nanoid(), type: 'paragraph', text: '', layer: 'core' }],
+      status: 'seedling',
+      draft: true,
+      changeSummary: 'Started in studio.',
+    });
+    return redirect(`/studio/edit/${slug}`, 303);
   }
 
   if (input.action === 'save-draft' || input.action === 'add-block' || input.action === 'publish') {

@@ -1,7 +1,8 @@
-import { sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { readyDb } from '../db';
-import { asks } from '../db/schema';
+import { asks, posts } from '../db/schema';
 import { nanoid } from '../ids';
+import { escapeHtml } from '../inline';
 import { answerFromAnyModel } from '../ai/ask';
 import { askCacheKey, checkAskQuota, readAskCache, writeAskCache } from '../ai/ask-limit';
 
@@ -87,6 +88,31 @@ function toFtsQueries(raw: string): string[] {
   return [quoted.join(' '), quoted.join(' OR ')];
 }
 
+function formatVersionPassage(text: string, queryTerms: string[]): string {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+  const alt = queryTerms
+    .map((t) => escapeHtml(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .filter(Boolean)
+    .join('|');
+  const wordRegex = alt ? new RegExp(`(?<![\\p{L}\\p{N}])(${alt})(?![\\p{L}\\p{N}])`, 'giu') : null;
+  let firstHit = -1;
+  if (alt) {
+    const rawRegex = new RegExp(
+      `(?<![\\p{L}\\p{N}])(?:${queryTerms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?![\\p{L}\\p{N}])`,
+      'iu',
+    );
+    const match = rawRegex.exec(clean);
+    if (match) firstHit = match.index;
+  }
+  const start = firstHit > 90 ? Math.max(0, firstHit - 70) : 0;
+  const end = Math.min(clean.length, start + 240);
+  const windowText = (start > 0 ? '…' : '') + clean.slice(start, end) + (end < clean.length ? '…' : '');
+  const escaped = escapeHtml(windowText);
+  if (!wordRegex) return escaped;
+  return escaped.replace(wordRegex, '<mark>$1</mark>');
+}
+
 /**
  * Quotes from this post only. No model, no quota, no ask row.
  *
@@ -97,12 +123,44 @@ export async function retrievePassages(
   postId: string,
   question: string,
   limit = 3,
+  versionId?: string,
 ): Promise<AskPassage[]> {
   const clean = question.trim().slice(0, 500);
-  const queries = clean.length >= 2 ? toFtsQueries(clean) : [];
-  if (queries.length === 0) return [];
+  const queryTerms = clean.length >= 2 ? terms(clean) : [];
+  if (queryTerms.length === 0) return [];
 
   const database = await readyDb();
+  let useVersionFallback = false;
+  if (versionId) {
+    const [current] = await database
+      .select({ currentVersionId: posts.currentVersionId })
+      .from(posts)
+      .where(eq(posts.id, postId))
+      .limit(1);
+    useVersionFallback = Boolean(current && current.currentVersionId !== versionId);
+  }
+  if (versionId && useVersionFallback) {
+    const rows = await database.all<{ block_id: string; text: string }>(sql`
+      SELECT block_id AS block_id, text AS text
+      FROM blocks
+      WHERE post_id = ${postId} AND version_id = ${versionId}
+      ORDER BY ordinal
+    `);
+    const scored = rows
+      .map((row) => {
+        const tokenSet = new Set((row.text ?? '').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
+        const hits = queryTerms.filter((t) => tokenSet.has(t.toLowerCase())).length;
+        return { row, hits };
+      })
+      .filter((entry) => entry.hits > 0)
+      .sort((a, b) => b.hits - a.hits);
+    return scored.slice(0, limit).map(({ row }) => ({
+      blockId: row.block_id,
+      quote: formatVersionPassage(row.text ?? '', queryTerms),
+    }));
+  }
+
+  const queries = toFtsQueries(clean);
   for (const query of queries) {
     const rows = await database.all<{ block_id: string; quote: string }>(sql`
       SELECT block_id AS block_id,
@@ -155,7 +213,7 @@ export async function askPost(
     return note;
   }
 
-  const passages = await retrievePassages(postId, clean, limit);
+  const passages = await retrievePassages(postId, clean, limit, versionId);
 
   const latencyMs = Date.now() - started;
   const matched = passages.length > 0;

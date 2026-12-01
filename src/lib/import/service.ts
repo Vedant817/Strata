@@ -80,8 +80,18 @@ function firstPass(body: Block[]): { blocks: Block[]; inferred: string[] } {
   return { blocks, inferred };
 }
 
-function changelog(post: ImportedPost, inferred: string[]): string {
-  const bits = [`Imported from ${post.originalUrl ?? 'an export'}`, 'original publication date preserved'];
+function changelog(post: ImportedPost, inferred: string[], asDraft: boolean): string {
+  const sourceLabel = `Imported from ${post.originalUrl ?? 'an export'}`;
+  const bits = [sourceLabel];
+  if (asDraft) {
+    bits.push(
+      post.publishedAt
+        ? `saved as a draft (source date ${new Date(post.publishedAt).toISOString().slice(0, 10)} not applied until published)`
+        : 'saved as a draft',
+    );
+  } else {
+    bits.push('original publication date preserved');
+  }
   if (inferred.length > 0) bits.push('first pass applied');
   return bits.join(', ') + '.';
 }
@@ -97,12 +107,13 @@ export async function importPost(
   filename: string,
   options: { asDraft?: boolean } = {},
 ): Promise<ImportOutcome> {
+  const isDraft = Boolean(options.asDraft || post.isDraft);
   const base: ImportOutcome = {
     filename,
     title: post.title,
     slug: post.slug,
     imported: false,
-    publishedAt: post.publishedAt,
+    publishedAt: isDraft ? undefined : post.publishedAt,
     originalUrl: post.originalUrl,
     inferred: [],
     warnings: [...post.warnings],
@@ -144,11 +155,11 @@ export async function importPost(
       /* Budding, not evergreen: real content, unreviewed. See note 2 above. */
       status: 'budding',
       publishedAt: post.publishedAt,
-      draft: options.asDraft || post.isDraft,
-      visibility: post.status === 'private' ? 'private' : (options.asDraft || post.isDraft) ? 'unlisted' : post.status,
+      draft: isDraft,
+      visibility: post.status === 'private' ? 'private' : isDraft ? 'unlisted' : post.status,
       seoDescription: post.dek || undefined,
       originalUrl: post.originalUrl,
-      changeSummary: changelog(post, inferred),
+      changeSummary: changelog(post, inferred, isDraft),
     });
 
     return {

@@ -101,12 +101,14 @@ export function citationShareText(quotes: Array<{ quote: string }>): string {
   return stripInline(stripAskMarkup(quotes.map((p) => p.quote).join(' '))).slice(0, 240);
 }
 
-export function citationSharePath(slug: string, question: string): string {
+export function citationSharePath(slug: string, question: string, rev?: number): string {
   const params = new URLSearchParams({ ask: cleanAskQuestion(question) });
+  if (rev && Number.isInteger(rev) && rev > 0) params.set('rev', String(rev));
   return `/w/${slug}?${params.toString()}#ask`;
 }
 
-export function citationOgPath(slug: string, question: string): string {
+export function citationOgPath(slug: string, question: string, rev?: number): string {
   const params = new URLSearchParams({ q: cleanAskQuestion(question) });
+  if (rev && Number.isInteger(rev) && rev > 0) params.set('rev', String(rev));
   return `/og/${slug}-ask.png?${params.toString()}`;
 }

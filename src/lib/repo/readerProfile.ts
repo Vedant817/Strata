@@ -46,24 +46,29 @@ export async function saveProfile(
   prefs: Partial<Profile> & { theme?: string },
 ): Promise<void> {
   const database = await readyDb();
-  const existing = await getProfile(userId);
-  const merged = {
-    depth: prefs.depth ?? existing?.depth ?? ('understand' as Depth),
-    density: prefs.density ?? existing?.density ?? ('comfortable' as Density),
-    theme: (prefs.theme === 'paper' || prefs.theme === 'ink' ? prefs.theme : existing?.theme) ?? ('paper' as Theme),
+  const update: Partial<typeof readerProfiles.$inferInsert> = {};
+  if (prefs.depth !== undefined) update.depthPreference = prefs.depth;
+  if (prefs.density !== undefined) update.density = prefs.density;
+  if (prefs.theme === 'paper' || prefs.theme === 'ink') update.theme = prefs.theme;
+
+  const insertValues: typeof readerProfiles.$inferInsert = {
+    userId,
+    depthPreference: update.depthPreference ?? 'understand',
+    density: update.density ?? 'comfortable',
+    theme: update.theme ?? 'paper',
   };
+
+  if (Object.keys(update).length === 0) {
+    await database.insert(readerProfiles).values(insertValues).onConflictDoNothing();
+    return;
+  }
+
   await database
     .insert(readerProfiles)
-    .values({
-      userId,
-      depthPreference: merged.depth,
-      density: merged.density,
-      theme: merged.theme,
-      // `explanation_level` has no UI yet and keeps its schema default.
-    })
+    .values(insertValues)
     .onConflictDoUpdate({
       target: readerProfiles.userId,
-      set: { depthPreference: merged.depth, density: merged.density, theme: merged.theme },
+      set: update,
     });
 }
 

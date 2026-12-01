@@ -309,7 +309,7 @@ export function blankBlock(type: 'paragraph' | 'heading' | 'quote' | 'code' | 'l
 
 type EditorInput =
   | { action: 'save-draft'; postId: string; count: number }
-  | { action: 'add-block'; postId: string; blockType: 'paragraph' | 'heading' | 'quote' | 'code' | 'list' | 'callout' }
+  | { action: 'add-block'; postId: string; blockType: 'paragraph' | 'heading' | 'quote' | 'code' | 'list' | 'callout' | 'interactive' }
   | { action: 'publish'; postId: string; changeSummary: string; isMajor?: string };
 /**
  * The three editor mutations, sharing one ownership check.

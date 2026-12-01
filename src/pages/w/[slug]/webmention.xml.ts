@@ -1,5 +1,4 @@
 import rss from '@astrojs/rss';
-import { feedFor } from '../../../lib/feed';
 import { getPostBySlug } from '../../../lib/repo/posts';
 import { listMentions } from '../../../lib/repo/webmentions';
 

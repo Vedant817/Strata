@@ -26,21 +26,28 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   // notes. Visiting /write sets this cookie before the form can be submitted.
   const anonId = cookies.get(ANON_COOKIE)?.value ?? '';
 
+  const site = new URL(request.url);
+  const wantsHtml = (request.headers.get('accept') ?? '').includes('text/html');
+  const fail = (message: string, status: number) => {
+    if (!wantsHtml) return new Response(message, { status });
+    const errUrl = new URL('/write', site);
+    errUrl.searchParams.set('claimError', message);
+    errUrl.hash = 'handle';
+    return Response.redirect(errUrl, 303);
+  };
+
   if (typeof handle !== 'string' || typeof email !== 'string') {
-    return new Response('Missing handle or email.', { status: 400 });
+    return fail('Missing handle or email.', 400);
   }
   if (!anonId) {
-    return new Response('Enable cookies and reload the write page before requesting a claim.', {
-      status: 400,
-    });
+    return fail('Enable cookies and reload the write page before requesting a claim.', 400);
   }
 
   const result = await requestHandleClaim({ handle, email, anonId, allowExisting: isMailConfigured() });
   if (!result.ok) {
-    return new Response(result.error, { status: 400 });
+    return fail(result.error, 400);
   }
 
-  const site = new URL(request.url);
   const link = new URL(`/claim/${result.token}`, site).href;
   const cleanHandle = handle.trim().toLowerCase();
 
@@ -74,11 +81,11 @@ export const POST: APIRoute = async ({ request, cookies }) => {
          recipient ("use our testing email address instead of domains like
          example.com") and wrongly blamed our sender for a bad address. */
       const senderProblem = /not verified|unverified/i.test(sent.error);
-      return new Response(
+      return fail(
         senderProblem
           ? 'Your claim is recorded, but this site cannot send email yet — the sending address is not verified. Nothing was lost: ask again once mail is working.'
           : 'The claim was recorded but the email could not be sent. Check the address, or ask for a new link and try again.',
-        { status: 502 },
+        502,
       );
     }
     mailed = true;

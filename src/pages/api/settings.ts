@@ -46,8 +46,6 @@ export const POST: APIRoute = async ({ request, cookies, redirect, url }) => {
   target.searchParams.delete('settingsError');
   target.searchParams.delete('saved');
 
-  if (!identity.userId) return redirect('/write#handle', 303);
-
   const parsed = schema.safeParse(form ? Object.fromEntries(form) : null);
   if (!parsed.success) {
     target.searchParams.set('settingsError', 'Those settings did not look right.');
@@ -59,7 +57,9 @@ export const POST: APIRoute = async ({ request, cookies, redirect, url }) => {
     if (value === undefined) continue;
     cookies.set(COOKIES[key]!, value as string, { path: '/', maxAge: year, sameSite: 'lax' });
   }
-  await saveProfile(identity.userId, parsed.data);
+  if (identity.userId) {
+    await saveProfile(identity.userId, parsed.data);
+  }
 
   target.searchParams.set('saved', '1');
   return redirect(target.pathname + target.search, 303);

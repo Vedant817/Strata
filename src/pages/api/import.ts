@@ -44,7 +44,6 @@ export const POST: APIRoute = async ({ request, cookies }) => {
 
   const parsed = bodySchema.safeParse(raw);
   if (!parsed.success) {
-    const first = parsed.error.issues[0];
     return json({ error: humanIssues(parsed.error) }, 400);
   }
 

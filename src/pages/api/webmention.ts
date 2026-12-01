@@ -1,10 +1,8 @@
 import type { APIRoute } from 'astro';
 import { z } from 'zod';
-import { getIdentity } from '../../lib/repo/auth';
-import { ANON_COOKIE } from '../../lib/prefs';
 import { readyDb } from '../../lib/db/index';
 import { posts, webmentions } from '../../lib/db/schema';
-import { and, desc, eq, or } from 'drizzle-orm';
+import { and, eq, isNotNull } from 'drizzle-orm';
 
 const payload = z.object({
   source: z.url().max(2000),
@@ -25,10 +23,7 @@ const payload = z.object({
  * every proxy anyway; the cost here is one row per accepted mention, which the
  * unique index bounds.
  */
-export const POST: APIRoute = async ({ request, cookies }) => {
-  const identity = await getIdentity(cookies);
-  const anonId = cookies.get(ANON_COOKIE)?.value ?? identity.anonId ?? '';
-
+export const POST: APIRoute = async ({ request }) => {
   const raw = await readPayload(request);
   const parsed = payload.safeParse(raw);
   if (!parsed.success) return new Response('Bad request', { status: 400 });
@@ -58,7 +53,7 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   const found = await database
     .select({ id: posts.id })
     .from(posts)
-    .where(and(eq(posts.slug, slug), or(eq(posts.visibility, 'public'))))
+    .where(and(eq(posts.slug, slug), eq(posts.visibility, 'public'), isNotNull(posts.publishedAt)))
     .limit(1);
   const post = found[0];
   if (!post) return new Response('No public post at that URL', { status: 404 });

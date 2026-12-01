@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, ne, or, sql } from 'drizzle-orm';
 import { readyDb } from '../db';
 import {
   annotations,
@@ -272,7 +272,7 @@ export async function listReadingLists(): Promise<ListWithItems[]> {
     .innerJoin(posts, eq(readingListItems.postId, posts.id))
     .innerJoin(users, eq(posts.authorId, users.id))
     .where(and(eq(readingListItems.listId, row.id), or(
-      and(eq(posts.visibility, 'public'), sql`${posts.publishedAt} is not null`),
+      and(ne(posts.visibility, 'private'), sql`${posts.publishedAt} is not null`),
       viewerUserId ? eq(posts.authorId, viewerUserId) : sql`0`,
     )))
     .orderBy(readingListItems.ordinal);
