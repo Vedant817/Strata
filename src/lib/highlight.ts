@@ -143,7 +143,7 @@ const INK = {
 const HOLDER = globalThis as unknown as {
   __strataHighlighterV2?: Promise<Highlighter>;
   __strataLanguageLoadsV2?: Map<string, Promise<void>>;
-  __strataHighlightCacheV1?: Map<string, Highlighted>;
+  __strataHighlightCacheV2?: Map<string, Highlighted>;
 };
 
 const MAX_HIGHLIGHT_CACHE = 256;
@@ -185,7 +185,7 @@ function escapeHtml(s: string): string {
 }
 
 export interface Highlighted {
-  /** Both themes' markup, so the page can switch without a second highlight. */
+  /** One token tree with light colors and --shiki-dark variables. */
   paper: string;
   ink: string;
   lang: string;
@@ -222,7 +222,7 @@ export async function highlightCode(
     const plain = escapeHtml(code);
     return { paper: plain, ink: plain, lang: 'text', plain };
   }
-  const cache = (HOLDER.__strataHighlightCacheV1 ??= new Map());
+  const cache = (HOLDER.__strataHighlightCacheV2 ??= new Map());
   const cacheKey = `${lang}\0${code}`;
   const cached = cache.get(cacheKey);
   if (cached) {
@@ -240,8 +240,8 @@ export async function highlightCode(
     }
     const common = { lang, transformers: [] };
     const result: Highlighted = {
-      paper: innerCode(hl.codeToHtml(code, { ...common, theme: 'strata-paper' })),
-      ink: innerCode(hl.codeToHtml(code, { ...common, theme: 'strata-ink' })),
+      paper: innerCode(hl.codeToHtml(code, { ...common, themes: { light: 'strata-paper', dark: 'strata-ink' }, defaultColor: 'light' })),
+      ink: '',
       lang,
       plain,
     };

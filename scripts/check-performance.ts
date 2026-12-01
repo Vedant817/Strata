@@ -1,0 +1,87 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { brotliCompressSync } from 'node:zlib';
+import { spawn, execFileSync } from 'node:child_process';
+import { median, worstCls } from './lib/metrics.mjs';
+
+assert.equal(median([100, 900, 300]), 300);
+assert.equal(median([100, 300]), 200);
+assert.equal(worstCls(null, 0.276), 0.276);
+assert.equal(worstCls(0.276, 0), 0.276);
+for (const missing of [undefined, NaN, Infinity, -1]) assert.throws(() => worstCls(null, missing));
+const report = execFileSync(process.execPath, ['scripts/vitals-report.mjs'], {
+  input: [100, 200, 300, 400].map(lcp => JSON.stringify({ event: 'strata.vitals', page: 'home', device: 'mobile', lcp, cls: 0 })).join('\n'),
+  encoding: 'utf8', windowsHide: true,
+});
+assert.match(report, /home\/mobile lcp: p75=300 samples=4/);
+assert.match(report, /home\/mobile cls: p75=0 samples=4/);
+
+const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'strata-performance-'));
+process.env.DATABASE_URL = `file:${path.join(temp, 'test.db')}`;
+const { client } = await import('../src/lib/db');
+const { rebuildSearchIndex, searchPosts } = await import('../src/lib/repo/search');
+const { createPost, publishRevision } = await import('../src/lib/repo/posts');
+const { users } = await import('../src/lib/db/schema');
+const { readyDb } = await import('../src/lib/db');
+const { highlightCode } = await import('../src/lib/highlight');
+const highlighted = await highlightCode('const x = "<script>alert(1)</script>";', 'javascript');
+assert.match(highlighted.paper, /--shiki-dark:/);
+assert.ok(!highlighted.paper.includes('<script>'), 'code text never becomes executable markup');
+assert.equal(highlighted.ink, '', 'dark mode does not duplicate the code document');
+let server: ReturnType<typeof spawn> | undefined;
+try {
+  const db = await readyDb();
+  await db.insert(users).values({ id: 'perf-author', handle: 'perfauthor', displayName: 'Performance Author', email: 'perf@example.invalid' });
+  const body = (text: string) => [{ id: 'perf-block', type: 'paragraph' as const, layer: 'core' as const, text }];
+  const a = await createPost({ slug: 'perf-one', authorId: 'perf-author', title: 'Performance one', status: 'evergreen', body: body('uniquebefore') });
+  await createPost({ slug: 'perf-two', authorId: 'perf-author', title: 'Performance two', status: 'evergreen', body: body('unaffectedword') });
+  const before = await client.execute('SELECT rowid FROM post_fts WHERE slug = \'perf-two\'');
+  await publishRevision({ postId: a.postId, authorId: 'perf-author', body: body('uniqueafter'), changeSummary: 'replace search terms' });
+  assert.equal((await searchPosts('uniquebefore')).length, 0);
+  assert.equal((await searchPosts('uniqueafter')).length, 1);
+  assert.deepEqual((await client.execute('SELECT rowid FROM post_fts WHERE slug = \'perf-two\'')).rows, before.rows);
+  assert.equal((await searchPosts('unaffectedword')).length, 1);
+  const snapshot = await client.execute('SELECT * FROM post_fts ORDER BY slug');
+  await client.execute("CREATE TRIGGER fail_index BEFORE INSERT ON block_fts_data BEGIN SELECT RAISE(ABORT, 'index failure control'); END");
+  await assert.rejects(() => rebuildSearchIndex(a.postId));
+  await client.execute('DROP TRIGGER fail_index');
+  assert.deepEqual((await client.execute('SELECT * FROM post_fts ORDER BY slug')).rows, snapshot.rows, 'failed indexing preserves previous searchable text');
+  assert.equal(await rebuildSearchIndex(a.postId), 1);
+  assert.equal(await rebuildSearchIndex(), 2);
+  server = spawn(process.execPath, ['dist/server/entry.mjs'], { env: { ...process.env, HOST: '127.0.0.1', PORT: '4418' }, stdio: 'ignore', windowsHide: true });
+  const base = 'http://127.0.0.1:4418';
+  let ready = false;
+  for (let i = 0; i < 80; i++) { try { if ((await fetch(base)).ok) { ready = true; break; } } catch {} await new Promise(r => setTimeout(r, 100)); }
+  assert.ok(ready, 'built server starts');
+  for (const route of ['/', '/w/perf-one', '/writing', '/privacy']) {
+    const response = await fetch(base + route);
+    assert.equal(response.status, 200);
+    const html = await response.text();
+    const faces = [...html.matchAll(/@font-face\{([^}]+)\}/g)].map(match => match[1]);
+    assert.ok(faces.length > 0, 'font declarations are present');
+    assert.ok(faces.filter(face => face.includes('src:url(')).every(face => face.includes('font-display:optional')), 'no duplicate swapping font face can bypass the optional policy');
+    const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)].filter(m => !/type=["']application\/ld\+json/.test(m[1]));
+    const inline = scripts.reduce((sum, m) => sum + Buffer.byteLength(m[2]), 0);
+    const external = fs.readdirSync('dist/client', { recursive: true, withFileTypes: true })
+      .filter(entry => entry.isFile() && entry.name.endsWith('.js'))
+      .reduce((sum, entry) => sum + fs.statSync(path.join(entry.parentPath, entry.name)).size, 0);
+    assert.ok(inline + external < 100 * 1024, `${route}: total JS ${inline + external} exceeds 100KB`);
+    assert.ok(brotliCompressSync(html).length < 64 * 1024, `${route}: compressed HTML exceeds 64KB`);
+    console.log(`ok ${route}: inline JS ${inline} bytes; brotli HTML ${brotliCompressSync(html).length} bytes`);
+  }
+  const sample = { page: 'home', device: 'mobile', lcp: 900, cls: 0.01 };
+  const send = (body: unknown, origin = base) => fetch(base + '/api/vitals', { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const validSample = await send(sample);
+  assert.equal(validSample.status, 204, await validSample.text());
+  assert.equal((await send(sample, 'https://foreign.invalid')).status, 403);
+  assert.equal((await send({ ...sample, lcp: -1 })).status, 400);
+  assert.equal((await send({ ...sample, page: '/private-title' })).status, 400);
+  assert.equal((await send({ ...sample, filler: 'x'.repeat(600) })).status, 413);
+  console.log('ok incremental indexing, unchanged-post isolation, payloads and vitals validation');
+} finally {
+  server?.kill();
+  client.close();
+  // Windows may still hold the child's database; the OS temp directory owns it.
+}

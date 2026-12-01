@@ -353,7 +353,7 @@ export async function createPost(input: CreatePostInput) {
 
   // The search index is a projection of the current version, so it refreshes
   // on every publish rather than on a timer that can serve stale results.
-  await rebuildSearchIndex();
+  await rebuildSearchIndex(postId);
 
   return { postId, versionId };
 }
@@ -403,7 +403,7 @@ export async function publishRevision(input: RevisionInput) {
     })
     .where(eq(posts.id, input.postId));
 
-  await rebuildSearchIndex();
+  await rebuildSearchIndex(input.postId);
 
   return { versionId, versionNumber: nextNumber };
 }

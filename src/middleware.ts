@@ -66,6 +66,8 @@ export const onRequest = defineMiddleware(async (context, next) => {
   // Cards are publicly cached, so they never preview private or unpublished content.
   const token = context.cookies.get(SESSION_COOKIE)?.value;
   const { pathname } = context.url;
+  // Numeric operational samples require neither identity nor device bookkeeping.
+  if (pathname === '/api/vitals') return next();
   const isPostOrCard = pathname.startsWith('/w/') || pathname.startsWith('/og/');
   const isCard = pathname.startsWith('/og/');
 

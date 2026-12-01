@@ -103,7 +103,7 @@ export async function compressResponse(
     // Sent uncompressed, so any inherited Content-Length may now be wrong
     // (the original may have declared one for a different representation).
     else headers.delete('content-length');
-    return new Response(bytes, {
+    return new Response(bytes ? new Uint8Array(bytes) : null, {
       status: response.status,
       statusText: response.statusText,
       headers,

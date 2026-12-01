@@ -1,62 +1,10 @@
 /**
- * PLAN.md §2.5, measured.
- *
- * The plan names three numbers — LCP < 1.5s, CLS < 0.02, INP < 200ms on 4G — and
- * CI asserted none of them. What shipped in its place was a structural stand-in
- * inside smoke.mjs (no third-party scripts, sized images) with a comment saying
- * the real numbers need Chrome. That catches a dependency landing; it does not
- * assert a single one of the three figures, so anything that moved them without
- * changing the structure passed.
- *
- * Three findings came out of actually measuring, and each one is a fix this
- * gate now holds in place:
- *
- *   - An article was 138KB of HTML sent uncompressed on the standalone Node
- *     server, because the middleware promised `Vary: Accept-Encoding` and
- *     nothing kept that promise. Vercel's edge hid it. src/lib/compress.ts.
- *   - Every webfont swap moved the page: no fallback face had matching metrics,
- *     so CLS measured 0.18 on the homepage against a budget of 0.02. The
- *     overrides in global.css are measured, not estimated.
- *   - The render-blocking stylesheet cost a whole extra round-trip — more than
- *     half the LCP. It is inlined now.
- *
- * **On INP.** This is the one the plan names that a lab audit cannot measure,
- * and the previous version of this script stood in TBT for it. That was the
- * wrong trade: TBT counts all main-thread blocking during load, which on this
- * page is dominated by decoding 135KB of fonts — not interaction latency. A
- * page could pass the TBT proxy while being unusable to tap.
- *
- * So INP here is real. Chrome's Input domain dispatches trusted mouse and key
- * events at actual interactive elements, and the `event` timing entries those
- * produce carry the same duration the spec's INP algorithm takes the maximum of.
- * No proxy, and no interaction means no number.
- *
- * **On repeats.** A lab run derives its throttled numbers from a single trace,
- * so the noise is one-sided: a run can only look worse than reality, never
- * better. Taking the best of N (web.dev's own advice for noisy lab measurement)
- * therefore reports something a reader could actually experience, and is the
- * difference between a gate that catches regressions and one that flaps. Every
- * run is printed, so a genuinely slow run is visible rather than hidden by the
- * best-of.
- *
- * Requires Chrome or Edge.
- *   npm run test:field
- * Env: CHROME_PATH, BASE_URL, FIELD_RUNS, FIELD_BUDGET_SCALE
- *
- * **On a shared CI runner.** A GitHub runner is a two-core VM shared with
- * whatever else the host is doing, and 4x CPU slowdown is applied on top of
- * whatever it already manages. Measured here: five runs of an identical build
- * spanned 866ms to 2271ms, a spread wider than the gap between the result and a
- * 1500ms budget. That is not a flaky page, it is a noisy instrument, and the
- * instrument is the thing to fix.
- *
- * `FIELD_BUDGET_SCALE` widens the budgets for the runner and only the runner. It
- * is set from ci.yml, it defaults to 1, and it never applies locally — so the
- * numbers a developer sees on their own machine stay the plan's 1500/0.02/200.
- * What it buys is not a pass; it is that a red build means the page got slower
- * rather than that someone else's container was busy. The alternative was
- * either a gate that flaps until people re-run it, or a budget quietly moved,
- * and the second of those is how 1500ms became 2100ms once already.
+ * Lab regression measurements against the built server: median LCP and trusted
+ * interaction rounds, worst CLS. Missing paints and CLS fail closed. These
+ * controlled lab samples do not establish field INP or production acceptance.
+ * Local targets: 1500ms LCP, 200ms interaction duration, 0.02 CLS.
+ * Shared CI applies FIELD_BUDGET_SCALE to timing limits only; CLS is unscaled.
+ * Requires Chrome or Edge. Run npm run test:field.
  */
 
 import lighthouse from 'lighthouse';
@@ -66,6 +14,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { findChrome as sharedFindChrome } from './lib/chrome.mjs';
+import { median, worstCls } from './lib/metrics.mjs';
 
 const ROOT = process.cwd();
 const PORT = process.env.FIELD_PORT ?? '4402';
@@ -82,7 +31,7 @@ const HOST = '127.0.0.1';
 const SCALE = Number(process.env.FIELD_BUDGET_SCALE ?? 1) || 1;
 const scaled = (ms) => Math.round(ms * SCALE);
 
-const BUDGET = { lcpMs: scaled(1500), cls: Number((0.02 * SCALE).toFixed(4)), inpMs: scaled(200) };
+const BUDGET = { lcpMs: scaled(1500), cls: 0.02, inpMs: scaled(200) };
 
 /**
  * The article's LCP, and why this is now the plan's figure rather than a looser
@@ -146,26 +95,7 @@ const ARTICLE_LCP = BUDGET.lcpMs;
 const PREFERENCE_TOGGLE = ['data-theme-toggle', 'data-density-toggle', 'data-depth'];
 const PREFERENCE_INP_MS = BUDGET.inpMs;
 
-/**
- * Best-of-N.
- *
- * A single lab run of this page on one machine varied by more than 800ms — the
- * homepage measured LCP 1098ms and then 1958ms against an identical build. That
- * spread is larger than the margin between the result and the budget, so a
- * one-shot assertion is a coin flip, and a red build teaches everyone to re-run
- * it until green.
- *
- * Best-of rather than median because the noise is one-sided: nothing about a
- * busy machine, a shared CI runner or a cold profile can make a page look faster
- * than it is. Taking the best reports what a reader could actually experience,
- * while still failing hard on the regressions that matter — the 138KB
- * uncompressed article and the 296ms density toggle both fail this gate several
- * times over.
- *
- * N is 5 for LCP because it is the noisiest number here, and best-of-3 still
- * flapped by 700ms on the homepage. Every run is printed regardless, so a build
- * that is genuinely slow is visible rather than hidden behind a good sample.
- */
+/** Use a median so a single unusually fast run cannot hide slower samples. */
 const LCP_RUNS = Number(process.env.FIELD_RUNS ?? 5);
 
 /**
@@ -609,7 +539,7 @@ async function measureInp(send, url, mobile, rounds = 3) {
     worst.preference = 0;
   }
 
-  const best = (arr) => (arr.length ? Math.min(...arr) : 0);
+  const best = (arr) => median(arr);
   return {
     reading: best(rounds_.reading),
     preference: best(rounds_.preference),
@@ -705,7 +635,7 @@ async function main() {
 
   console.log(`\nfield metrics — ${path.basename(chrome)}`);
   console.log(`  ${base}`);
-  console.log(`  mobile · Slow 4G · 4x CPU slowdown · LCP best of ${LCP_RUNS}\n`);
+  console.log(`  mobile · Slow 4G · 4x CPU slowdown · LCP median of ${LCP_RUNS}\n`);
 
   let failures = 0;
 
@@ -728,7 +658,7 @@ async function main() {
     await new Promise((r) => setTimeout(r, 250));
 
     const lcpRuns = [];
-    let cls = Infinity;
+    let cls = null;
 
     for (let i = 0; i < LCP_RUNS; i++) {
       let lhr;
@@ -778,7 +708,8 @@ async function main() {
       lcpRuns.push(lcp);
       // CLS is a sum of shifts; a worse run cannot hide a worse total, so the
       // worst run is the honest one to keep.
-      if (typeof c === 'number') cls = Math.min(cls, c) === Infinity ? c : Math.max(cls, c);
+      try { cls = worstCls(cls, c); }
+      catch (error) { failures++; console.error(`    ${error.message}`); }
       console.log(
         `    run ${i + 1}: LCP ${Math.round(lcp)}ms  FCP ${Math.round(fcp)}ms  CLS ${(c ?? 0).toFixed(4)}`,
       );
@@ -788,7 +719,7 @@ async function main() {
       failures++;
       console.error('    no usable LCP measurement');
     } else {
-      const best = Math.round(Math.min(...lcpRuns));
+      const best = Math.round(median(lcpRuns));
       const r = row('LCP', best, page.lcpMs, 'ms');
       console.log('    ' + r.line.trimEnd());
       if (!r.good) {
@@ -803,12 +734,15 @@ async function main() {
       }
     }
 
-    if (cls !== Infinity) {
+    if (cls !== null) {
       // Worst run, not best. CLS is a sum of layout shifts, so the worst run is
       // the only honest one to keep: a bad shift does not average away.
       const r = row('CLS', cls.toFixed(4), BUDGET.cls, '');
       console.log('    ' + r.line.trimEnd());
       if (!r.good) failures++;
+    } else {
+      failures++;
+      console.error('    no usable CLS measurement');
     }
 
     // INP: real interactions, on the same throttled mobile profile, in a browser of
@@ -821,10 +755,10 @@ async function main() {
           `${measured.measuredPreference}/${measured.preferenceControls} restyle measured`,
       );
       console.log(
-        `    reading interactions  ${measured.readingRounds.join(' / ')}ms  (best ${measured.reading}ms)`,
+        `    reading interactions  ${measured.readingRounds.join(' / ')}ms  (median ${measured.reading}ms)`,
       );
       console.log(
-        `    document restyles     ${measured.preferenceRounds.join(' / ')}ms  (best ${measured.preference}ms)`,
+        `    document restyles     ${measured.preferenceRounds.join(' / ')}ms  (median ${measured.preference}ms)`,
       );
 
       /* Whether a class can be asserted depends on controls that were *measured*,

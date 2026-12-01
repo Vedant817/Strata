@@ -263,7 +263,7 @@ const segHtml = (segments: Array<{ type: string; html?: string; text: string }>)
                         Copy
                       </button>
                     </figcaption>
-                    <pre class="code-body" data-code={block.code} data-highlighted={h.paper ? '1' : '0'}>{h.paper ? <><code class="theme-paper" set:html={h.paper} />{h.ink && <code class="theme-ink" set:html={h.ink} />}</> : <code>{block.code}</code>}</pre>
+                    <pre class="code-body" data-code={block.code} data-highlighted={h.paper ? '1' : '0'}>{h.paper ? <code class="theme-code" set:html={h.paper} /> : <code>{block.code}</code>}</pre>
                     {block.caption && <figcaption class="meta mt-2">{block.caption}</figcaption>}
                   </figure>
                   {run && (

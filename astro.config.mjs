@@ -66,6 +66,15 @@ export default defineConfig({
   },
   security: {
     checkOrigin: true,
+    // Astro validates Host before constructing request URLs. Explicit authorities
+    // keep form origins correct without trusting arbitrary forwarded hosts.
+    allowedDomains: [...new Set([
+      'localhost', '127.0.0.1', new URL(SITE).hostname,
+      'strata.vedant31.tech', 'strata-phi-one.vercel.app',
+      process.env.VERCEL_URL, process.env.VERCEL_BRANCH_URL,
+      process.env.VERCEL_PROJECT_PRODUCTION_URL,
+    ].filter((host) => typeof host === 'string' && host.length > 0))]
+      .map((hostname) => ({ hostname })),
   },
   devToolbar: { enabled: false },
 });

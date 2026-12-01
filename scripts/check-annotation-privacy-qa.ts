@@ -14,7 +14,9 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const scratchDir = fs.mkdtempSync(path.join(os.tmpdir(), 'strata-annotation-qa-'));
 const scratch = path.join(scratchDir, 'qa.db');
 // SQLite snapshot includes committed WAL data, unlike a plain filesystem copy.
-const source = createClient({ url: `file:${path.join(root, 'data/strata.db')}` });
+const sourceUrl = process.env.DATABASE_URL ?? `file:${path.join(root, 'data/strata.db')}`;
+if (!sourceUrl.startsWith('file:')) throw new Error('Privacy QA requires a local database. Use npm run test:rapid.');
+const source = createClient({ url: sourceUrl });
 await source.execute(`VACUUM INTO '${scratch.replace(/'/g, "''")}'`);
 source.close();
 process.env.DATABASE_URL = `file:${scratch}`;

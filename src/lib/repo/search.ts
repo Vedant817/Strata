@@ -75,37 +75,44 @@ export async function searchPosts(raw: string, limit = 20): Promise<SearchHit[]>
  * of posts indexed so the caller can say so honestly instead of assuming it
  * worked.
  */
-export async function rebuildSearchIndex(): Promise<number> {
+export async function rebuildSearchIndex(postId?: string): Promise<number> {
   const database = await readyDb();
-  const rows = await database
-    .select({
-      postId: posts.id,
-      slug: posts.slug,
-      title: posts.title,
-      dek: posts.dek,
-      body: postVersions.body,
-    })
-    .from(posts)
-    .innerJoin(postVersions, eq(posts.currentVersionId, postVersions.id))
-    .where(and(eq(posts.visibility, 'public'), sql`${posts.publishedAt} is not null`));
+  return database.transaction(async (tx) => {
+    const rows = await tx
+      .select({
+        postId: posts.id,
+        slug: posts.slug,
+        title: posts.title,
+        dek: posts.dek,
+        body: postVersions.body,
+      })
+      .from(posts)
+      .innerJoin(postVersions, eq(posts.currentVersionId, postVersions.id))
+      .where(and(eq(posts.visibility, 'public'), sql`${posts.publishedAt} is not null`, postId ? eq(posts.id, postId) : undefined));
 
-  await database.run(sql`DELETE FROM post_fts`);
-  await database.run(sql`DELETE FROM block_fts`);
-  for (const row of rows) {
-    const parsed = parseBody(row.body);
-    const body = parsed.map((b) => blockToPlainText(b)).join('\n\n');
-    await database.run(
-      sql`INSERT INTO post_fts(title, dek, body, slug) VALUES (${row.title}, ${row.dek}, ${body}, ${row.slug})`,
-    );
-    for (const block of parsed) {
-      const text = blockToPlainText(block).trim();
-      // Headings index well and quote well; code and figures do neither, and
-      // a code dump as an "answer" is a failure mode, not a feature.
-      if (!text || block.type === 'code' || block.type === 'figure') continue;
-      await database.run(
-        sql`INSERT INTO block_fts(text, block_id, post_id) VALUES (${text}, ${block.id}, ${row.postId})`,
-      );
+    if (postId) {
+      await tx.run(sql`DELETE FROM post_fts WHERE slug IN (SELECT slug FROM posts WHERE id = ${postId})`);
+      await tx.run(sql`DELETE FROM block_fts WHERE post_id = ${postId}`);
+    } else {
+      await tx.run(sql`DELETE FROM post_fts`);
+      await tx.run(sql`DELETE FROM block_fts`);
     }
-  }
-  return rows.length;
+    for (const row of rows) {
+      const parsed = parseBody(row.body);
+      const body = parsed.map((b) => blockToPlainText(b)).join('\n\n');
+      await tx.run(
+        sql`INSERT INTO post_fts(title, dek, body, slug) VALUES (${row.title}, ${row.dek}, ${body}, ${row.slug})`,
+      );
+      for (const block of parsed) {
+        const text = blockToPlainText(block).trim();
+        // Headings index well and quote well; code and figures do neither, and
+        // a code dump as an "answer" is a failure mode, not a feature.
+        if (!text || block.type === 'code' || block.type === 'figure') continue;
+        await tx.run(
+          sql`INSERT INTO block_fts(text, block_id, post_id) VALUES (${text}, ${block.id}, ${row.postId})`,
+        );
+      }
+    }
+    return rows.length;
+  });
 }

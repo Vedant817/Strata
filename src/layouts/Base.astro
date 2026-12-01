@@ -60,18 +60,8 @@ const graph = jsonLd.length
   ? safeJsonLd({ '@context': 'https://schema.org', '@graph': jsonLd })
   : null;
 
-/* The face that paints the LCP element.
-
-   Every article's largest contentful element is body text in IBM Plex Serif
-   400, and measured on the Slow 4G profile the font request did not start until
-   first layout (~819ms) — nothing references the file until the browser has
-   parsed the CSS and decided what to paint. A preload starts the fetch when the
-   head is parsed instead, which is ~70ms earlier, and 70ms is 5% of the 1500ms
-   LCP budget this product is held to.
-
-   Imported with `?url` so this resolves to the same hashed asset the stylesheet
-   already references rather than adding a second copy of the font. */
-import plexSerifRegularUrl from '@fontsource/ibm-plex-serif/files/ibm-plex-serif-latin-400-normal.woff2?url';
+/* Optional fonts are discovered by CSS. Preloading the reading face can make
+   it arrive during initial layout and add a second layout before first paint. */
 ---
 
 <!doctype html>
@@ -79,7 +69,6 @@ import plexSerifRegularUrl from '@fontsource/ibm-plex-serif/files/ibm-plex-serif
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <link rel="preload" href={plexSerifRegularUrl} as="font" type="font/woff2" crossorigin />
     <title>{pageTitle}</title>
     <meta name="description" content={cleanDescription} />
     {noindex && <meta name="robots" content="noindex, nofollow" />}
@@ -152,6 +141,35 @@ import plexSerifRegularUrl from '@fontsource/ibm-plex-serif/files/ibm-plex-serif
   </head>
 
   <body class={bodyClass}>
+    <script is:inline>
+      (() => {
+        if (typeof PerformanceObserver === 'undefined' || !navigator.sendBeacon || navigator.doNotTrack === '1' || navigator.globalPrivacyControl || Math.random() >= 0.05) return;
+        const sample = { page: location.pathname === '/' ? 'home' : location.pathname.startsWith('/w/') ? 'article' : 'other', device: matchMedia('(max-width: 767px)').matches ? 'mobile' : 'desktop' };
+        let session = 0, start = 0, last = 0;
+        if (PerformanceObserver.supportedEntryTypes?.includes('layout-shift')) sample.cls = 0;
+        const observers = [];
+        const observe = (type, callback, options = {}) => {
+          if (!PerformanceObserver.supportedEntryTypes?.includes(type)) return;
+          const observer = new PerformanceObserver(list => callback(list.getEntries()));
+          observer.observe({ type, buffered: true, ...options }); observers.push(observer);
+        };
+        observe('largest-contentful-paint', entries => { sample.lcp = entries.at(-1).startTime; });
+        observe('layout-shift', entries => { for (const e of entries) {
+          if (e.hadRecentInput) continue;
+          if (e.startTime - last > 1000 || e.startTime - start > 5000) { session = 0; start = e.startTime; }
+          session += e.value; last = e.startTime; sample.cls = Math.max(sample.cls || 0, session);
+        }});
+        // Worst observed interaction duration, a diagnostic rather than field INP.
+        observe('event', entries => { for (const e of entries) if (e.interactionId) sample.interaction = Math.max(sample.interaction || 0, e.duration); }, { durationThreshold: 16 });
+        let sent = false;
+        const send = () => { if (sent || !('lcp' in sample)) return; sent = true;
+          navigator.sendBeacon('/api/vitals', new Blob([JSON.stringify(sample)], { type: 'application/json' }));
+          for (const observer of observers) observer.disconnect();
+        };
+        document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') send(); });
+        addEventListener('pagehide', send);
+      })();
+    </script>
     <a
       href="#main"
       class="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:bg-ink focus:px-3 focus:py-2 focus:text-paper"

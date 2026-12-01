@@ -24,7 +24,7 @@ const scratch = process.env.QA_DATABASE_FILE ?? '';
 if (!process.env.PLAYWRIGHT_MODULE) throw new Error('Set PLAYWRIGHT_MODULE to installed playwright/index.mjs.');
 const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
 const db = scratch ? createClient({ url: `file:${scratch}` }) : null;
-const out = path.resolve('output/playwright/reader-interactions');
+const out = process.env.QA_OUTPUT_DIR ?? fs.mkdtempSync(path.join(os.tmpdir(), 'strata-reader-interactions-'));
 fs.mkdirSync(out, { recursive: true });
 
 const article = `${base}/w/cache-invalidation-is-a-distributed-problem`;
@@ -102,13 +102,12 @@ try {
   {
     const counts = await pageA.evaluate(() => ({
       colored: document.querySelectorAll('.code-body span[style*="color:#"]').length,
-      paperVisible: [...document.querySelectorAll('.code-body code.theme-paper')].filter((c) => getComputedStyle(c).display !== 'none').length,
-      paperHidden: [...document.querySelectorAll('.code-body code.theme-paper')].filter((c) => getComputedStyle(c).display === 'none').length,
-      inkHidden: [...document.querySelectorAll('.code-body code.theme-ink')].every((c) => getComputedStyle(c).display === 'none'),
+      codeCopies: document.querySelectorAll('.code-body code.theme-code').length,
+      codeBlocks: document.querySelectorAll('.code-body').length,
       langLabel: document.querySelector('[data-code-lang]')?.textContent ?? '',
     }));
     check('code block paints valid hex colors in the paper theme', counts.colored > 20, counts);
-    check('paper theme code visible, ink theme code hidden by default', counts.paperVisible > 0 && counts.inkHidden, counts);
+    check('each code block has one token tree for both themes', counts.codeCopies > 0 && counts.codeCopies === counts.codeBlocks, counts);
   }
   {
     const overflow = await pageA.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
@@ -421,13 +420,13 @@ try {
   {
     const ink = await pageA.evaluate(() => {
       const theme = document.documentElement.dataset.theme;
-      const inkCode = [...document.querySelectorAll('.code-body code.theme-ink')];
-      const paperCode = [...document.querySelectorAll('.code-body code.theme-paper')];
-      const visibleInk = inkCode.filter((c) => getComputedStyle(c).display !== 'none');
-      const sample = visibleInk[0]?.querySelector('span[style*="color:#"]');
-      return { theme, visibleInk: visibleInk.length, paperHidden: paperCode.every((c) => getComputedStyle(c).display === 'none'), sample: sample ? sample.getAttribute('style') : null };
+      const code = document.querySelector('.code-body code.theme-code');
+      const sample = code?.querySelector('span[style*="color:#"]');
+      const expected = document.createElement('span');
+      expected.style.color = sample?.style.getPropertyValue('--shiki-dark') ?? '';
+      return { theme, visible: code && getComputedStyle(code).display !== 'none', color: sample && getComputedStyle(sample).color, expected: expected.style.color };
     });
-    check('ink theme reveals the dark code colors', ink.theme === 'ink' && ink.visibleInk > 0 && ink.paperHidden && /color:#[0-9A-Fa-f]{6}/.test(ink.sample ?? ''), ink);
+    check('ink theme paints the dark palette on the same token tree', ink.theme === 'ink' && ink.visible && ink.expected && ink.color === ink.expected, ink);
     await pageA.screenshot({ path: path.join(out, 'ink-theme.png') });
     /* The preference must survive the reload: it used to revert to paper
        because the server read cookies by property access on AstroCookies. */
