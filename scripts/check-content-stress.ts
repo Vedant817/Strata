@@ -184,6 +184,7 @@ async function main() {
     authorId: author,
     body: withIds(manyBlocks(200)),
     status: 'seedling',
+    publishedAt: Date.now(),
     changeSummary: 'First version.',
   });
 
@@ -364,6 +365,7 @@ async function main() {
       authorId: author,
       body: withIds([{ type: 'paragraph', text: `Real body text ${RUN}.` }] as never),
       status: 'seedling',
+      publishedAt: Date.now(),
       changeSummary: 'First version.',
     });
 
