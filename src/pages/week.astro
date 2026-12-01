@@ -36,16 +36,18 @@ import { listTopics } from '../lib/repo/taxonomy';
  *      or a finished read. It is never a claim about what they might like.
  */
 
-const identity = await getIdentity(Astro.cookies);
+const identity = Astro.locals.identity ?? (await getIdentity(Astro.cookies));
 const since = Date.now() - 7 * 86_400_000;
-const digest = await buildConstellationDigest(
-  { anonId: identity.anonId, userId: identity.userId },
-  since,
-);
+const [digest, allTopics] = await Promise.all([
+  buildConstellationDigest(
+    { anonId: identity.anonId, userId: identity.userId },
+    since,
+  ),
+  listTopics(),
+]);
 
 Astro.response.headers.set('cache-control', 'private, no-store');
 
-const allTopics = await listTopics();
 const weekOf = new Date(since).toLocaleDateString('en-GB', {
   day: 'numeric',
   month: 'long',

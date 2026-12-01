@@ -7,7 +7,7 @@ import { getIdentity } from '../../lib/repo/auth';
 import { resolvePrefs, ANON_COOKIE } from '../../lib/prefs';
 
 const { slug } = Astro.params;
-const identity = await getIdentity(Astro.cookies);
+const identity = Astro.locals.identity ?? (await getIdentity(Astro.cookies));
 const key = Astro.url.searchParams.get('key');
 // A private list answers 404 to everyone else — confirming it exists would
 // already leak that it does. See getAccessibleList.
@@ -22,8 +22,9 @@ const isOwner = identity.userId !== null && identity.userId === list.ownerId;
 // The owner is always an editor; a named collaborator may be too. `canEdit`
 // decides, so the remove control appears for anyone who may actually use it
 // rather than for everyone who can see the page.
-const canEdit = await canEditList(list.id, identity.userId);
-const viewerRole = identity.userId ? await roleFor(list.id, identity.userId) : null;
+const [canEdit, viewerRole] = identity.userId
+  ? await Promise.all([canEditList(list.id, identity.userId), roleFor(list.id, identity.userId)])
+  : [false, null];
 ---
 
 <Base title={list.title} description={list.description} prefs={prefs}>

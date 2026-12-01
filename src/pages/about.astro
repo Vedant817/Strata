@@ -5,8 +5,7 @@ import { listAuthors, getStatusCounts } from '../lib/repo/taxonomy';
 
 const anonId = Astro.cookies.get(ANON_COOKIE)?.value ?? crypto.randomUUID();
 const prefs = resolvePrefs(Astro.cookies as never, anonId);
-const authors = await listAuthors();
-const counts = await getStatusCounts();
+const [authors, counts] = await Promise.all([listAuthors(), getStatusCounts()]);
 ---
 
 <Base

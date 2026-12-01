@@ -9,7 +9,7 @@ import {
   getLastReceipt,
   getPostBySlug,
   getRevisionView,
-  getVersions,
+  getVersionHistory,
   incrementViews,
   recordRead,
 } from '../../lib/repo/posts';
@@ -17,7 +17,7 @@ import { getIdentity } from '../../lib/repo/auth';
 import { countParticipants, listAnnotations, myReactions, voterKeyFor } from '../../lib/repo/annotations';
 import { listMentions } from '../../lib/repo/webmentions';
 import { isSaved, memoryKeyFor } from '../../lib/repo/reader';
-import { getMyHighlights, getPostHighlights } from '../../lib/repo/highlights';
+import { getPostHighlights } from '../../lib/repo/highlights';
 import { myReadingLists } from '../../lib/repo/taxonomy';
 import { askPost } from '../../lib/repo/ask';
 import {
@@ -37,14 +37,22 @@ import { PROVIDERS } from '../../lib/ai/providers';
 import { houseKeyFor, freeClaimCaveat } from '../../lib/ai/catalog';
 import { resolveKey } from '../../lib/repo/providerKeys';
 import { blockToPlainText, parseBody } from '../../lib/blocks';
-import { resolvePrefs, DEPTH_COOKIE, DEPTH_LABEL, ensureAnonId, type Depth } from '../../lib/prefs';
+import { ANON_COOKIE, resolvePrefs, DEPTH_COOKIE, DEPTH_LABEL, ensureAnonId, type Depth } from '../../lib/prefs';
 import { minutesAtDepth } from '../../lib/blocks';
 import { diffStats } from '../../lib/diff';
 import { ago, longDate, shortAgo, plural, verb } from '../../lib/format';
 import { stripInline } from '../../lib/inline';
 
 const { slug } = Astro.params;
-const post = slug ? await getPostBySlug(slug) : null;
+const hadAnonCookie = Boolean(Astro.cookies.get(ANON_COOKIE)?.value);
+const [post, identity] = await Promise.all([
+  Astro.locals.post
+    ? Promise.resolve(Astro.locals.post)
+    : slug
+      ? getPostBySlug(slug)
+      : Promise.resolve(null),
+  Astro.locals.identity ? Promise.resolve(Astro.locals.identity) : getIdentity(Astro.cookies),
+]);
 if (!post) return new Response(null, { status: 404, statusText: 'Not found' });
 
 // Reading state. The page renders at the depth the reader chose, server-side —
@@ -52,7 +60,6 @@ if (!post) return new Response(null, { status: 404, statusText: 'Not found' });
 // The id is minted here (not fallen back to a throwaway) because this page
 // writes read receipts under it — see `ensureAnonId`.
 const anonId = ensureAnonId(Astro.cookies);
-const identity = await getIdentity(Astro.cookies);
 const prefs = resolvePrefs(Astro.cookies as never, anonId);
 const depth: Depth = prefs.depth;
 
@@ -120,6 +127,8 @@ void (async () => {
  * `myReactions` needs the annotation ids first. Guessing either one to save a
  * round-trip would trade a correct answer for a faster wrong one.
  */
+const canHavePriorState = hadAnonCookie || identity.userId !== null;
+
 const [
   view,
   versions,
@@ -130,17 +139,16 @@ const [
   participants,
   isSavedNow,
   ownLists,
-  myHighlightsRaw,
   postHighlights,
   neighbourhood,
   readerKeys,
 ] = await Promise.all([
   // The revision chosen above when there is one; otherwise the current view,
-  // issued alongside the eleven other queries rather than serially.
-  historicalView ?? getRevisionView(post.id),
-  getVersions(post.id),
-  getLastReceipt(anonId, post.id),
-  getAdjacent(post.id),
+  // issued alongside the other queries rather than serially and without re-fetching `post`.
+  historicalView ?? getRevisionView(post.id, undefined, post),
+  getVersionHistory(post.id),
+  canHavePriorState ? getLastReceipt(anonId, post.id) : Promise.resolve(null),
+  getAdjacent(post.id, post),
   listMentions(post.id),
   listAnnotations(post.id, blockTexts, {
     anonId,
@@ -148,12 +156,13 @@ const [
     currentVersionId: displayedVersion.id,
   }),
   countParticipants(post.id),
-  isSaved(memoryKeyFor(identity.userId, anonId), post.id),
+  canHavePriorState ? isSaved(memoryKeyFor(identity.userId, anonId), post.id) : Promise.resolve(false),
   identity.userId
     ? myReadingLists(identity.userId)
     : Promise.resolve([] as Awaited<ReturnType<typeof myReadingLists>>),
-  getMyHighlights(anonId, identity.userId),
-  getPostHighlights(post.id, anonId, identity.userId),
+  canHavePriorState
+    ? getPostHighlights(post.id, anonId, identity.userId)
+    : Promise.resolve([] as Awaited<ReturnType<typeof getPostHighlights>>),
   getNeighbourhood(post.id).catch(() => null),
   /* Was a `for` loop awaiting `resolveKey` once per provider — an N+1 that made
      a signed-in reader's page cost one round-trip per model provider on top of
@@ -171,7 +180,6 @@ const [
 
 if (!view) return new Response(null, { status: 404, statusText: 'Not found' });
 
-const nextReads = lastSeen ? await recommendAfterRead(anonId, identity.userId, post.id) : [];
 const hasChangesSince = Boolean(
   lastSeen && lastSeen.versionId !== view.current.id && lastSeen.versionNumber < view.current.versionNumber,
 );
@@ -181,11 +189,14 @@ const reviewed = post.lastReviewedAt ? shortAgo(post.lastReviewedAt) : null;
 const { newer, older } = adjacent;
 
 /** Which reactions this reader has already given, so the buttons can be pressed
- *  rather than merely counted. Needs the annotation ids, so it waits for them. */
-const myReactionSet = await myReactions(
-  voterKeyFor(identity.userId, anonId),
-  allNotes.map((n) => n.id),
-);
+ *  rather than merely counted. Runs alongside `recommendAfterRead` and skips when
+ *  there are no notes or no prior reader state. */
+const [nextReads, myReactionSet] = await Promise.all([
+  lastSeen ? recommendAfterRead(anonId, identity.userId, post.id) : Promise.resolve([]),
+  canHavePriorState && allNotes.length > 0
+    ? myReactions(voterKeyFor(identity.userId, anonId), allNotes.map((n) => n.id))
+    : Promise.resolve(new Set<string>()),
+]);
 const mineReactions = [...myReactionSet];
 
 const readerHasKey = new Set<string>();
@@ -253,7 +264,7 @@ const staleNotes = allNotes.filter((n) => n.onOlderRevision).length;
 
 /** This reader's own highlights on this post, if any — the only place a
  *  highlight is ever shown to the person who made it. */
-const myHighlights = myHighlightsRaw.filter((h) => h.postSlug === post.slug);
+const myHighlights = postHighlights;
 const myHighlightCount = myHighlights.length;
 
 /** The same highlights, keyed by block, so the prose can paint the quotes back
@@ -598,7 +609,9 @@ const jsonLd = [
         const tick = () => {
           if (document.visibilityState === 'visible') void beat();
         };
-        void beat();
+        // Defer first heartbeat until load completes so it never competes with initial paint/LCP.
+        if (document.readyState === 'complete') void beat();
+        else window.addEventListener('load', () => void beat(), { once: true });
         window.setInterval(tick, 30000);
         document.addEventListener('visibilitychange', tick);
       })();

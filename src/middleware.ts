@@ -36,11 +36,13 @@ const PUBLIC_EXACT = new Set([
   '/writing',
   '/topics',
   '/constellations',
+  '/lists',
   '/about',
   '/privacy',
   '/thesis',
   '/robots.txt',
   '/rss.xml',
+  '/digest.xml',
   '/sitemap-index.xml',
   '/sitemap-0.xml',
 ]);
@@ -62,29 +64,37 @@ function isPublic(pathname: string): boolean {
 export const onRequest = defineMiddleware(async (context, next) => {
   // Apply one gate to articles, historical views, mention feeds, and share cards.
   // Cards are publicly cached, so they never preview private or unpublished content.
-  if (context.url.pathname.startsWith('/w/') || context.url.pathname.startsWith('/og/')) {
-    const slug = context.params.slug;
-    const post = slug ? await getPostBySlug(slug) : null;
-    const isCard = context.url.pathname.startsWith('/og/');
-    const userId = isCard ? null : (await getIdentity(context.cookies)).userId;
+  const token = context.cookies.get(SESSION_COOKIE)?.value;
+  const { pathname } = context.url;
+  const isPostOrCard = pathname.startsWith('/w/') || pathname.startsWith('/og/');
+  const isCard = pathname.startsWith('/og/');
+
+  const [post, identity] = await Promise.all([
+    isPostOrCard && context.params.slug ? getPostBySlug(context.params.slug) : Promise.resolve(null),
+    token ? getIdentity(context.cookies) : Promise.resolve(null),
+    /* Record which device a session belongs to. Here rather than in
+       `getIdentity` because that function only ever sees cookies — the
+       user-agent lives on the request. Throttled to once per session per ten
+       minutes, so it is not a write on every page view. */
+    token
+      ? touchSession(token, context.request.headers.get('user-agent')).catch(() => {
+          // Never let bookkeeping fail a request. A missing device label is a
+          // cosmetic problem; a 500 on someone's article is a real one.
+        })
+      : Promise.resolve(),
+  ]);
+
+  if (identity) context.locals.identity = identity;
+
+  if (isPostOrCard) {
+    const userId = isCard ? null : (identity?.userId ?? null);
     if (!post || !canReadPost(post, userId)) {
       return new Response(null, { status: 404, headers: { 'cache-control': 'private, no-store' } });
     }
-  }
-  /* Record which device a session belongs to. Here rather than in
-     `getIdentity` because that function only ever sees cookies — the
-     user-agent lives on the request. Throttled to once per session per ten
-     minutes, so it is not a write on every page view. */
-  const token = context.cookies.get(SESSION_COOKIE)?.value;
-  if (token) {
-    await touchSession(token, context.request.headers.get('user-agent')).catch(() => {
-      // Never let bookkeeping fail a request. A missing device label is a
-      // cosmetic problem; a 500 on someone's article is a real one.
-    });
+    if (!isCard) context.locals.post = post;
   }
 
   const response = await next();
-  const { pathname } = context.url;
 
   /* Two independent decisions, and this used to be one.
 
@@ -109,9 +119,16 @@ export const onRequest = defineMiddleware(async (context, next) => {
     return compressResponse(response, context.request.headers.get('accept-encoding'));
   }
 
-  const header = isPublic(pathname)
-    ? `${headerFor(pathname)}`
-    : 'private, no-store';
+  // Signed-in views render author controls in the header, so keep their HTML private
+  // while static feeds/assets and anonymous public visitors hit the shared edge cache.
+  const isSharedAssetOrFeed =
+    pathname.startsWith('/og/') ||
+    pathname === '/robots.txt' ||
+    pathname.endsWith('.xml');
+  const header =
+    (!token || isSharedAssetOrFeed) && isPublic(pathname)
+      ? `${headerFor(pathname)}`
+      : 'private, no-store';
 
   /* Not every Response has mutable headers.
 

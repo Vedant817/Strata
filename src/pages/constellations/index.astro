@@ -10,19 +10,21 @@ import { plural, longDate } from '../../lib/format';
 const anonId = Astro.cookies.get(ANON_COOKIE)?.value ?? crypto.randomUUID();
 const prefs = resolvePrefs(Astro.cookies as never, anonId);
 
-const { nodes, edges } = await getGraph();
-const all = await listAll();
-
+const [{ nodes, edges }, all] = await Promise.all([getGraph(), listAll()]);
 
 // Forks are the interesting part of a link graph, so surface them explicitly
 // rather than leaving them buried as arcs.
-const forked = all.filter((p) => nodes.find((n) => n.slug === p.slug)?.forks === 1);
-const withLineage = [];
-for (const p of forked.slice(0, 6)) {
-  const node = nodes.find((n) => n.slug === p.slug);
-  if (!node) continue;
-  withLineage.push({ post: p, lineage: await getLineage(node.id) });
-}
+const nodeBySlug = new Map(nodes.map((n) => [n.slug, n]));
+const forked = all.filter((p) => nodeBySlug.get(p.slug)?.forks === 1);
+const withLineage = (
+  await Promise.all(
+    forked.slice(0, 6).map(async (p) => {
+      const node = nodeBySlug.get(p.slug);
+      if (!node) return null;
+      return { post: p, lineage: await getLineage(node.id) };
+    }),
+  )
+).filter((entry): entry is NonNullable<typeof entry> => entry !== null);
 
 const unlinked = nodes.filter(
   (n) => !edges.some((e) => e.fromIndex === nodes.indexOf(n) || e.toIndex === nodes.indexOf(n)),

@@ -18,11 +18,14 @@ import { ago } from '../lib/format';
  * dead ends, and the forget link sits where privacy you can exercise belongs.
  */
 
-const anonId = Astro.cookies.get(ANON_COOKIE)?.value ?? crypto.randomUUID();
+const anonId = Astro.cookies.get(ANON_COOKIE)?.value ?? '';
 const prefs = resolvePrefs(Astro.cookies as never, anonId);
-const identity = await getIdentity(Astro.cookies);
+const identity = Astro.locals.identity ?? (await getIdentity(Astro.cookies));
 
-const memory = await getReaderMemory(anonId, identity.userId);
+const memory =
+  anonId || identity.userId
+    ? await getReaderMemory(anonId, identity.userId)
+    : { entries: [], notes: [], topics: [], saved: [], followed: [] };
 const behind = memory.entries.filter((e) => e.behind);
 const nextReads =
   memory.entries.length > 0 ? await recommendAfterRead(anonId, identity.userId) : [];

@@ -8,12 +8,15 @@ import { plural } from '../lib/format';
 const anonId = Astro.cookies.get(ANON_COOKIE)?.value ?? crypto.randomUUID();
 const prefs = resolvePrefs(Astro.cookies as never, anonId);
 
-const all = await listAll();
-const curated = await getReadingList('start-here');
-const counts = await getStatusCounts();
+const [all, curated, counts, rawTopics] = await Promise.all([
+  listAll(),
+  getReadingList('start-here'),
+  getStatusCounts(),
+  listTopics(),
+]);
 // An empty topic on the front page reads as a gap, not as a promise. Topics with
 // nothing under them still exist on /topics, where the empty state is honest.
-const topicList = (await listTopics()).filter((t) => t.total > 0);
+const topicList = rawTopics.filter((t) => t.total > 0);
 
 // "Living now" — what actually changed, not what is newest. This is the thing a
 // chronological feed cannot show you and the reason to come back.

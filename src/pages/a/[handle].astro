@@ -8,16 +8,23 @@ import { resolvePrefs, ANON_COOKIE } from '../../lib/prefs';
 import { ago, plural } from '../../lib/format';
 
 const { handle } = Astro.params;
-const author = handle ? await getAuthor(handle) : null;
+const [author, identity] = await Promise.all([
+  handle ? getAuthor(handle) : Promise.resolve(null),
+  Astro.locals.identity ? Promise.resolve(Astro.locals.identity) : getIdentity(Astro.cookies),
+]);
 if (!author) return new Response(null, { status: 404, statusText: 'Not found' });
 
-const anonId = Astro.cookies.get(ANON_COOKIE)?.value ?? crypto.randomUUID();
+const anonId = Astro.cookies.get(ANON_COOKIE)?.value ?? '';
 const prefs = resolvePrefs(Astro.cookies as never, anonId);
-const identity = await getIdentity(Astro.cookies);
-const following = await isFollowing(memoryKeyFor(identity.userId, anonId), author.id);
 const isSelf = identity.userId === author.id;
 
-const mine = (await listAll({ includeSeedlings: true })).filter((p) => p.authorId === author.id);
+const [following, allPosts] = await Promise.all([
+  anonId || identity.userId
+    ? isFollowing(memoryKeyFor(identity.userId, anonId), author.id)
+    : Promise.resolve(false),
+  listAll({ includeSeedlings: true }),
+]);
+const mine = allPosts.filter((p) => p.authorId === author.id);
 
 // The credibility claim, made auditable: what this author has actually maintained.
 const totalRevisions = mine.reduce((sum, p) => sum + p.versionCount, 0);

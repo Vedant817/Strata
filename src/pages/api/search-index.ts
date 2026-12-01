@@ -52,7 +52,7 @@ export const GET: APIRoute = async () => {
   return new Response(JSON.stringify(payload), {
     headers: {
       'content-type': 'application/json',
-      'cache-control': 'public, max-age=300',
+      'cache-control': 'public, max-age=60, s-maxage=300, stale-while-revalidate=3600',
     },
   });
 };

@@ -8,8 +8,7 @@ import { plural } from '../lib/format';
 const anonId = Astro.cookies.get(ANON_COOKIE)?.value ?? crypto.randomUUID();
 const prefs = resolvePrefs(Astro.cookies as never, anonId);
 
-const topics = await listTopics();
-const posts = await listAll();
+const [topics, posts] = await Promise.all([listTopics(), listAll()]);
 ---
 
 <Base

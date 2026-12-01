@@ -1,5 +1,5 @@
 ---
-import { resolvePrefs, THEME_COOKIE, DENSITY_COOKIE, ensureAnonId, type ReaderPrefs } from '../lib/prefs';
+import { ANON_COOKIE, resolvePrefs, THEME_COOKIE, DENSITY_COOKIE, type ReaderPrefs } from '../lib/prefs';
 import { getIdentity, type Identity } from '../lib/repo/auth';
 import { safeJsonLd } from '../lib/jsonld';
 import { visibleText } from '../lib/visible-text';
@@ -35,8 +35,11 @@ const {
   bodyClass = '',
 } = Astro.props;
 
-const anonId = ensureAnonId(Astro.cookies);
-const resolvedIdentity = Astro.props.identity ?? (await getIdentity(Astro.cookies));
+// Read passively rather than minting strata_anon on every request; otherwise
+// public landing pages emit Set-Cookie and bypass CDN edge caching.
+const anonId = Astro.props.prefs?.anonId ?? Astro.cookies.get(ANON_COOKIE)?.value ?? '';
+const resolvedIdentity =
+  Astro.props.identity ?? Astro.locals.identity ?? (await getIdentity(Astro.cookies));
 
 const prefs = Astro.props.prefs ?? resolvePrefs(Astro.cookies as never, anonId);
 const site = Astro.site ?? new URL('http://localhost:4321');

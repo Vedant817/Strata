@@ -28,65 +28,96 @@ import { ago, plural } from '../lib/format';
 
 const anonId = Astro.cookies.get(ANON_COOKIE)?.value ?? crypto.randomUUID();
 const prefs = resolvePrefs(Astro.cookies as never, anonId);
-const identity = await getIdentity(Astro.cookies);
+const identity = Astro.locals.identity ?? (await getIdentity(Astro.cookies));
 
 const studioError = Astro.url.searchParams.get('studioError');
 
-const captures = identity.userId ? await listCaptures(identity.userId, 'inbox') : [];
-const seeds = identity.userId ? await listCaptures(identity.userId, 'seed') : [];
-const health = identity.userId ? await myPostHealth(identity.userId) : [];
+const userId = identity.userId;
+const [captures, seeds, health, flagged, weeklyDigest, subscriberList, ownedLists, userVoiceRow] = userId
+  ? await Promise.all([
+      listCaptures(userId, 'inbox'),
+      listCaptures(userId, 'seed'),
+      myPostHealth(userId),
+      getReportedNotes(userId),
+      buildDigest(Date.now() - 7 * 86_400_000),
+      getDigestSubscribers(),
+      myReadingLists(userId),
+      (async () => {
+        const [{ users }, { readyDb }, { eq }] = await Promise.all([
+          import('../lib/db/schema'),
+          import('../lib/db'),
+          import('drizzle-orm'),
+        ]);
+        const database = await readyDb();
+        const [row] = await database
+          .select({ toneVector: users.toneVector })
+          .from(users)
+          .where(eq(users.id, userId))
+          .limit(1);
+        return row;
+      })(),
+    ])
+  : [[], [], [], [], { items: [] }, [], [], undefined];
 
-/* Citation lint over each post's current body. Advisory by construction: a
-   number with no source is a question, not a verdict, and the page says so. */
+const digestPreview = {
+  ...weeklyDigest,
+  subscribers: subscriberList.length,
+};
+
+/* Citation lint, autopsies, asks, collaborators, and link suggestions over the writer's
+   posts — issued together in parallel instead of a waterfall of per-post loops. */
 const lintByPost = new Map<string, LintReport>();
 const autopsyByPost = new Map<string, AutopsyReport>();
-if (identity.userId) {
-  for (const post of health) {
-    const full = await getPostById(post.id);
-    if (full) lintByPost.set(post.id, lintCitations(full.blocks));
-  }
-  for (const post of health.slice(0, 10)) {
-    const report = await getAutopsy(post.id);
-    if (report && report.findings.length > 0) autopsyByPost.set(post.id, report);
-  }
-}
-
 const openAsksByPost = new Map<string, Awaited<ReturnType<typeof getOpenAsks>>>();
-if (identity.userId) {
-  for (const post of health.filter((p) => p.openAsks > 0).slice(0, 5)) {
-    openAsksByPost.set(post.id, await getOpenAsks(post.id, identity.userId));
-  }
-}
-const flagged = identity.userId ? await getReportedNotes(identity.userId) : [];
-const digestPreview = identity.userId
-  ? {
-      ...(await buildDigest(Date.now() - 7 * 86_400_000)),
-      subscribers: (await getDigestSubscribers()).length,
-    }
-  : { items: [], subscribers: 0 };
-const ownedLists = identity.userId ? await myReadingLists(identity.userId) : [];
-// Collaborators for the lists this user owns, so the owner can see and revoke
-// them. Collaborated-on lists show no management UI at all — an editor can add
-// items, but managing *people* is the owner's call alone.
 const collaboratorsByList: Record<string, Awaited<ReturnType<typeof getCollaborators>>> = {};
-for (const list of ownedLists.filter((l) => l.isOwner)) {
-  collaboratorsByList[list.id] = await getCollaborators(list.id);
+const linkSuggestions = new Map<string, Awaited<ReturnType<typeof suggestLinks>>>();
+const postsById = new Map<string, NonNullable<Awaited<ReturnType<typeof getPostById>>>>();
+
+if (userId) {
+  const [fullPosts, autopsies, asksPerPost, collabs, suggestionsPerPost] = await Promise.all([
+    Promise.all(health.map((post) => getPostById(post.id))),
+    Promise.all(health.slice(0, 10).map(async (post) => [post.id, await getAutopsy(post.id)] as const)),
+    Promise.all(
+      health
+        .filter((p) => p.openAsks > 0)
+        .slice(0, 5)
+        .map(async (post) => [post.id, await getOpenAsks(post.id, userId)] as const),
+    ),
+    Promise.all(
+      ownedLists
+        .filter((l) => l.isOwner)
+        .map(async (list) => [list.id, await getCollaborators(list.id)] as const),
+    ),
+    Promise.all(
+      health
+        .slice(0, 10)
+        .map(async (post) => [post.id, await suggestLinks(post.id, userId, 3)] as const),
+    ),
+  ]);
+
+  for (const full of fullPosts) {
+    if (!full) continue;
+    postsById.set(full.id, full);
+    lintByPost.set(full.id, lintCitations(full.blocks));
+  }
+  for (const [id, report] of autopsies) {
+    if (report && report.findings.length > 0) autopsyByPost.set(id, report);
+  }
+  for (const [id, asks] of asksPerPost) {
+    openAsksByPost.set(id, asks);
+  }
+  for (const [id, listCollabs] of collabs) {
+    collaboratorsByList[id] = listCollabs;
+  }
+  for (const [id, suggestions] of suggestionsPerPost) {
+    if (suggestions.length > 0) linkSuggestions.set(id, suggestions);
+  }
 }
 
-/* Link suggestions across the writer's own posts. Computed live; each post
-   costs one FTS query, which is cheap enough that no caching layer has to be
-   invented and then kept honest. */
-const linkSuggestions = new Map<string, Awaited<ReturnType<typeof suggestLinks>>>();
-if (identity.userId) {
-  for (const post of health.slice(0, 10)) {
-    const suggestions = await suggestLinks(post.id, identity.userId, 3);
-    if (suggestions.length > 0) linkSuggestions.set(post.id, suggestions);
-  }
-}
 const sharedListId = Astro.url.searchParams.get('shared');
 let sharedLink: string | null = null;
-if (identity.userId && sharedListId) {
-  const token = await getListShareToken(sharedListId, identity.userId);
+if (userId && sharedListId) {
+  const token = await getListShareToken(sharedListId, userId);
   if (token) {
     const target = ownedLists.find((l) => l.id === sharedListId);
     if (target) sharedLink = `/lists/${target.slug}?key=${token}`;
@@ -99,20 +130,11 @@ if (identity.userId && sharedListId) {
 let voice: VoiceProfile | null = null;
 let voiceDrift: { score: number; moved: string[] } | null = null;
 let voiceLatestSlug: string | null = null;
-if (identity.userId) {
-  const { users } = await import('../lib/db/schema');
-  const { readyDb } = await import('../lib/db');
-  const { eq } = await import('drizzle-orm');
-  const database = await readyDb();
-  const [row] = await database
-    .select({ toneVector: users.toneVector })
-    .from(users)
-    .where(eq(users.id, identity.userId))
-    .limit(1);
-  voice = readVoice(row?.toneVector ?? null);
+if (userId) {
+  voice = readVoice(userVoiceRow?.toneVector ?? null);
   const newest = health[0];
   if (voice && newest) {
-    const full = await getPostById(newest.id);
+    const full = postsById.get(newest.id) ?? (await getPostById(newest.id));
     if (full) {
       voiceDrift = driftScore(voice, featuresOfBlocks(full.blocks));
       voiceLatestSlug = newest.slug;
