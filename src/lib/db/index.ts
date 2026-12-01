@@ -5,6 +5,7 @@ import { createClient, type Client } from '@libsql/client';
 import { drizzle, type LibSQLDatabase } from 'drizzle-orm/libsql';
 import { migrate } from 'drizzle-orm/libsql/migrator';
 import * as schema from './schema';
+import { timed } from '../server-timing';
 
 export type Db = LibSQLDatabase<typeof schema>;
 
@@ -61,7 +62,9 @@ const globalForDb = globalThis as unknown as {
 };
 
 export const client: Client =
-  globalForDb.__strataClient ?? createClient({ url, authToken: process.env.DATABASE_AUTH_TOKEN });
+  globalForDb.__strataClient ?? createClient({ url, authToken: process.env.DATABASE_AUTH_TOKEN,
+    fetch: (request: Request) => timed('db_http', () => fetch(request)),
+  });
 
 export const db: Db = globalForDb.__strataDb ?? drizzle(client, { schema });
 
@@ -106,8 +109,10 @@ const ready = ensureMigrated();
 
 /** Await readiness before any query. Every repository function goes through it. */
 export async function readyDb(): Promise<Db> {
-  await ready;
-  return db;
+  return timed('db_ready', async () => {
+    await ready;
+    return db;
+  });
 }
 
 export { schema };

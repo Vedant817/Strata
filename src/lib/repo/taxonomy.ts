@@ -457,7 +457,19 @@ export interface Neighbourhood {
 
 export async function getNeighbourhood(postId: string): Promise<Neighbourhood | null> {
   const database = await readyDb();
-  const [linkRows, forkRows] = await Promise.all([
+  // Resolve candidates in SQL so these three reads need one HTTP batch.
+  const candidateIds = sql`(
+    select ${postId}
+    union select ${postLinks.fromPostId} from ${postLinks}
+      where ${postLinks.fromPostId} = ${postId} or ${postLinks.toPostId} = ${postId}
+    union select ${postLinks.toPostId} from ${postLinks}
+      where ${postLinks.fromPostId} = ${postId} or ${postLinks.toPostId} = ${postId}
+    union select ${posts.id} from ${posts}
+      where ${posts.forkedFromId} = ${postId} and ${posts.visibility} = 'public' and ${posts.publishedAt} is not null
+    union select ${posts.forkedFromId} from ${posts}
+      where ${posts.id} = ${postId} and ${posts.visibility} = 'public' and ${posts.publishedAt} is not null
+  )`;
+  const [linkRows, forkRows, postRows] = await database.batch([
     database
       .select()
       .from(postLinks)
@@ -472,19 +484,7 @@ export async function getNeighbourhood(postId: string): Promise<Neighbourhood | 
           or(eq(posts.id, postId), eq(posts.forkedFromId, postId)),
         ),
       ),
-  ]);
-
-  const candidateIds = new Set<string>([postId]);
-  for (const l of linkRows) {
-    candidateIds.add(l.fromPostId);
-    candidateIds.add(l.toPostId);
-  }
-  for (const f of forkRows) {
-    candidateIds.add(f.id);
-    if (f.forkedFromId) candidateIds.add(f.forkedFromId);
-  }
-
-  const postRows = await database
+    database
     .select({
       id: posts.id,
       slug: posts.slug,
@@ -498,8 +498,9 @@ export async function getNeighbourhood(postId: string): Promise<Neighbourhood | 
     })
     .from(posts)
     .innerJoin(users, eq(posts.authorId, users.id))
-    .where(and(inArray(posts.id, [...candidateIds]), eq(posts.visibility, 'public'), sql`${posts.publishedAt} is not null`))
-    .orderBy(asc(posts.publishedAt));
+    .where(and(sql`${posts.id} in ${candidateIds}`, eq(posts.visibility, 'public'), sql`${posts.publishedAt} is not null`))
+    .orderBy(asc(posts.publishedAt)),
+  ]);
 
   const allCandidates: GraphNode[] = postRows.map((p) => ({
     id: p.id,

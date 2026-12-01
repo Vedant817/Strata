@@ -76,3 +76,37 @@ plan was blocked because the cloud agent cannot set a 375px viewport; mobile
 coverage comes from the local viewport and touch-interaction suites, rather than
 claiming that blocked run passed. Production p75 acceptance requires traffic
 after deployment and is not established by these lab measurements.
+
+## Article response latency and hostname repair
+
+The custom hostname resolved differently through the Vercel and Appwrite DNS
+zones. Appwrite's wildcard CNAME sent Strata to appwrite.network, which produced
+a wrong-host certificate through Kernel. The Appwrite zone now has a specific
+`strata` CNAME to Vercel's project-recommended target,
+`362d8c70354083c3.vercel-dns-017.com`, TTL 300. An additive root CAA record,
+`0 issue "letsencrypt.org"`, permits Vercel certificate issuance while retaining
+the Appwrite issuer. Existing cached wildcard answers can live for their former
+3600-second TTL. Verify both DNS authorities, public resolvers and live HTTPS.
+
+Responses expose numeric `Server-Timing` fields: middleware `ssr`, `access`,
+`render`, article `article_data`, `graph`, `personalized`, `db_ready`, and remote
+`db_http` call totals. These contain no SQL, credentials, hosts or reader IDs.
+Durations overlap; do not sum them into request latency. The header excludes
+process startup before middleware, unconsumed streamed work, network transit and
+edge queueing. On a CDN HIT it describes the cached origin response.
+
+Read-only probes (no migrations or writes):
+
+```sh
+node --env-file=.env --import tsx scripts/profile-db.ts
+node --env-file=.env --import tsx scripts/profile-article-data.ts
+```
+
+The article data probe identified graph loading as the critical branch: its
+three SQL reads required two network stages. A single batch now obtains links,
+forks and visible candidate nodes using SQL subqueries for candidate IDs.
+Private/draft exclusion, fork relationships, version counts and focal scope have
+regression coverage. In the same local-to-remote-DB probe, total HTTP requests
+for revision/history/notes/graph fell from six to four; warm graph reads took
+173–179ms after the change instead of 331–640ms before. These small paired
+screens establish fewer round trips, not a production latency percentile.

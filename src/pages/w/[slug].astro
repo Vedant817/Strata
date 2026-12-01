@@ -42,6 +42,7 @@ import { minutesAtDepth } from '../../lib/blocks';
 import { diffStats } from '../../lib/diff';
 import { ago, longDate, shortAgo, plural, verb } from '../../lib/format';
 import { stripInline } from '../../lib/inline';
+import { timed } from '../../lib/server-timing';
 
 const { slug } = Astro.params;
 const hadAnonCookie = Boolean(Astro.cookies.get(ANON_COOKIE)?.value);
@@ -142,7 +143,7 @@ const [
   postHighlights,
   neighbourhood,
   readerKeys,
-] = await Promise.all([
+] = await timed('article_data', () => Promise.all([
   // The revision chosen above when there is one; otherwise the current view,
   // issued alongside the other queries rather than serially and without re-fetching `post`.
   historicalView ?? getRevisionView(post.id, undefined, post),
@@ -163,7 +164,7 @@ const [
   canHavePriorState
     ? getPostHighlights(post.id, anonId, identity.userId)
     : Promise.resolve([] as Awaited<ReturnType<typeof getPostHighlights>>),
-  getNeighbourhood(post.id).catch(() => null),
+  timed('graph', () => getNeighbourhood(post.id)).catch(() => null),
   /* Was a `for` loop awaiting `resolveKey` once per provider — an N+1 that made
      a signed-in reader's page cost one round-trip per model provider on top of
      everything else, to build a set of booleans. */
@@ -176,7 +177,7 @@ const [
         ),
       )
     : Promise.resolve([] as boolean[]),
-]);
+]));
 
 if (!view) return new Response(null, { status: 404, statusText: 'Not found' });
 
@@ -191,12 +192,12 @@ const { newer, older } = adjacent;
 /** Which reactions this reader has already given, so the buttons can be pressed
  *  rather than merely counted. Runs alongside `recommendAfterRead` and skips when
  *  there are no notes or no prior reader state. */
-const [nextReads, myReactionSet] = await Promise.all([
+const [nextReads, myReactionSet] = await timed('personalized', () => Promise.all([
   lastSeen ? recommendAfterRead(anonId, identity.userId, post.id) : Promise.resolve([]),
   canHavePriorState && allNotes.length > 0
     ? myReactions(voterKeyFor(identity.userId, anonId), allNotes.map((n) => n.id))
     : Promise.resolve(new Set<string>()),
-]);
+]));
 const mineReactions = [...myReactionSet];
 
 const readerHasKey = new Set<string>();

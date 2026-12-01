@@ -29,6 +29,7 @@ import { getIdentity, SESSION_COOKIE } from './lib/repo/auth';
 import { canReadPost, getPostBySlug } from './lib/repo/posts';
 import { touchSession } from './lib/repo/device-sessions';
 import { compressResponse } from './lib/compress';
+import { timed, withServerTiming } from './lib/server-timing';
 
 /** Routes whose HTML is identical for every visitor. */
 const PUBLIC_EXACT = new Set([
@@ -61,7 +62,7 @@ function isPublic(pathname: string): boolean {
   return PUBLIC_PREFIX.some((p) => pathname.startsWith(p));
 }
 
-export const onRequest = defineMiddleware(async (context, next) => {
+export const onRequest = defineMiddleware(async (context, next) => withServerTiming(async () => {
   // Apply one gate to articles, historical views, mention feeds, and share cards.
   // Cards are publicly cached, so they never preview private or unpublished content.
   const token = context.cookies.get(SESSION_COOKIE)?.value;
@@ -71,7 +72,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
   const isPostOrCard = pathname.startsWith('/w/') || pathname.startsWith('/og/');
   const isCard = pathname.startsWith('/og/');
 
-  const [post, identity] = await Promise.all([
+  const [post, identity] = await timed('access', () => Promise.all([
     isPostOrCard && context.params.slug ? getPostBySlug(context.params.slug) : Promise.resolve(null),
     token ? getIdentity(context.cookies) : Promise.resolve(null),
     /* Record which device a session belongs to. Here rather than in
@@ -84,7 +85,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
           // cosmetic problem; a 500 on someone's article is a real one.
         })
       : Promise.resolve(),
-  ]);
+  ]));
 
   if (identity) context.locals.identity = identity;
 
@@ -96,7 +97,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
     if (!isCard) context.locals.post = post;
   }
 
-  const response = await next();
+  const response = await timed('render', next);
 
   /* Two independent decisions, and this used to be one.
 
@@ -181,7 +182,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
      there too would spend CPU to save nothing, so it is skipped when the
      platform is already doing it. */
   return compressResponse(outbound, context.request.headers.get('accept-encoding'));
-});
+}));
 
 function headerFor(pathname: string): string {
   const [sMaxAge, stale] = pathname.startsWith('/og/')

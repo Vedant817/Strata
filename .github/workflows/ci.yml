@@ -238,7 +238,7 @@ jobs:
         run: npm run test:publication-access && npm run test:private-participation && npm run test:annotation-privacy && npm run test:note-boundaries
 
       - name: Performance and indexing regressions
-        run: npm run test:performance
+        run: npm run test:performance && npm run test:server-timing
 
       # Compression is what stands between a 138KB article and a reader on a slow
       # link, and the failure it guards against is invisible: the response is

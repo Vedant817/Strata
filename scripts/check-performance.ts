@@ -23,7 +23,8 @@ process.env.DATABASE_URL = `file:${path.join(temp, 'test.db')}`;
 const { client } = await import('../src/lib/db');
 const { rebuildSearchIndex, searchPosts } = await import('../src/lib/repo/search');
 const { createPost, publishRevision } = await import('../src/lib/repo/posts');
-const { users } = await import('../src/lib/db/schema');
+const { users, postLinks } = await import('../src/lib/db/schema');
+const { getNeighbourhood } = await import('../src/lib/repo/taxonomy');
 const { readyDb } = await import('../src/lib/db');
 const { highlightCode } = await import('../src/lib/highlight');
 const highlighted = await highlightCode('const x = "<script>alert(1)</script>";', 'javascript');
@@ -36,7 +37,7 @@ try {
   await db.insert(users).values({ id: 'perf-author', handle: 'perfauthor', displayName: 'Performance Author', email: 'perf@example.invalid' });
   const body = (text: string) => [{ id: 'perf-block', type: 'paragraph' as const, layer: 'core' as const, text }];
   const a = await createPost({ slug: 'perf-one', authorId: 'perf-author', title: 'Performance one', status: 'evergreen', body: body('uniquebefore') });
-  await createPost({ slug: 'perf-two', authorId: 'perf-author', title: 'Performance two', status: 'evergreen', body: body('unaffectedword') });
+  const b = await createPost({ slug: 'perf-two', authorId: 'perf-author', title: 'Performance two', status: 'evergreen', body: body('unaffectedword') });
   const before = await client.execute('SELECT rowid FROM post_fts WHERE slug = \'perf-two\'');
   await publishRevision({ postId: a.postId, authorId: 'perf-author', body: body('uniqueafter'), changeSummary: 'replace search terms' });
   assert.equal((await searchPosts('uniquebefore')).length, 0);
@@ -50,6 +51,21 @@ try {
   assert.deepEqual((await client.execute('SELECT * FROM post_fts ORDER BY slug')).rows, snapshot.rows, 'failed indexing preserves previous searchable text');
   assert.equal(await rebuildSearchIndex(a.postId), 1);
   assert.equal(await rebuildSearchIndex(), 2);
+  const fork = await createPost({ slug: 'perf-fork', authorId: 'perf-author', title: 'Public fork', status: 'evergreen', body: body('fork'), forkedFromId: a.postId });
+  const hidden = await createPost({ slug: 'perf-hidden', authorId: 'perf-author', title: 'Private graph sentinel', status: 'evergreen', visibility: 'private', body: body('private') });
+  const draft = await createPost({ slug: 'perf-draft', authorId: 'perf-author', title: 'Draft graph sentinel', draft: true, body: body('draft') });
+  await db.insert(postLinks).values([
+    { fromPostId: a.postId, toPostId: b.postId, type: 'cites' },
+    { fromPostId: a.postId, toPostId: hidden.postId, type: 'extends' },
+    { fromPostId: a.postId, toPostId: draft.postId, type: 'contradicts' },
+  ]);
+  const graph = await getNeighbourhood(a.postId);
+  assert.deepEqual(graph?.nodes.map(node => node.id).sort(), [a.postId, b.postId, fork.postId].sort());
+  assert.ok(graph?.edges.some(edge => edge.type === 'fork_of'));
+  assert.equal(graph?.nodes.find(node => node.id === a.postId)?.versionCount, 2);
+  assert.deepEqual((await getNeighbourhood(fork.postId))?.nodes.map(node => node.id).sort(), [a.postId, fork.postId].sort());
+  assert.equal(await getNeighbourhood(hidden.postId), null);
+  assert.equal(await getNeighbourhood(draft.postId), null);
   server = spawn(process.execPath, ['dist/server/entry.mjs'], { env: { ...process.env, HOST: '127.0.0.1', PORT: '4418' }, stdio: 'ignore', windowsHide: true });
   const base = 'http://127.0.0.1:4418';
   let ready = false;
@@ -58,6 +74,8 @@ try {
   for (const route of ['/', '/w/perf-one', '/writing', '/privacy']) {
     const response = await fetch(base + route);
     assert.equal(response.status, 200);
+    assert.match(response.headers.get('server-timing') ?? '', /ssr;dur=[\d.]+/);
+    if (route.startsWith('/w/')) assert.match(response.headers.get('server-timing') ?? '', /article_data;dur=/);
     const html = await response.text();
     const faces = [...html.matchAll(/@font-face\{([^}]+)\}/g)].map(match => match[1]);
     assert.ok(faces.length > 0, 'font declarations are present');

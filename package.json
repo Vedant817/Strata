@@ -5,6 +5,7 @@
   "engines": { "node": ">=22.23.4" },
   "scripts": {
     "test:performance": "tsx scripts/check-performance.ts",
+    "test:server-timing": "tsx scripts/check-server-timing.ts",
     "test:vitals:browser": "node scripts/check-vitals-browser.mjs",
     "test:rapid": "node scripts/rapid.mjs",
     "dev": "astro dev",
