@@ -7,6 +7,7 @@
  */
 
 import { makeAnchor, resolveAnchor, recoverLegacyAnchor, type Anchor } from '../src/lib/repo/annotations';
+import { findQuoteRange } from '../src/lib/inline-diff';
 
 let pass = 0;
 let fail = 0;
@@ -109,6 +110,16 @@ console.log('anchors');
   check('recovery refuses edited original source', recoverLegacyAnchor(legacy, source + ' Changed.'), null);
   check('recovery refuses mismatched quote/context', recoverLegacyAnchor({ ...legacy, prefix: 'wrong' }, source), null);
   check('recovery leaves valid anchors intact', recoverLegacyAnchor(makeAnchor('b1', rendered, start, start + 17), rendered), null);
+}
+
+/* 8. Inline range projection keeps literal emphasis delimiters without valid boundaries. */
+{
+  const intraWord = 'pre*word*post';
+  check('intra-word asterisks remain matchable by findQuoteRange', findQuoteRange(intraWord, 'pre*word*post'), { start: 0, end: intraWord.length });
+  const spacedEm = 'before *word* after';
+  check('spaced emphasis resolves underlying source span', findQuoteRange(spacedEm, 'before word after'), { start: 0, end: spacedEm.length });
+  const body = 'same words then same words again';
+  check('hint in body coordinate space disambiguates repeated phrase', findQuoteRange(body, 'same words', 10), { start: 16, end: 26 });
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

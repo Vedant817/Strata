@@ -89,7 +89,12 @@ async function bootServer(): Promise<{ port: number; stop: () => void }> {
     seed.on('error', rej);
   });
 
-  const child = spawn(process.execPath, [path.join(process.cwd(), 'dist', 'server', 'entry.mjs')], {
+  const serverEntry = path.join(process.cwd(), 'dist', 'server', 'entry.mjs');
+  if (!fs.existsSync(serverEntry)) {
+    throw new Error(`Missing built server entry at ${serverEntry}. Run "npm run build" before test:compress.`);
+  }
+
+  const child = spawn(process.execPath, [serverEntry], {
     cwd: process.cwd(),
     env: { ...process.env, PORT: String(port), HOST: '127.0.0.1' },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -129,6 +134,7 @@ async function bootServer(): Promise<{ port: number; stop: () => void }> {
 function wireGet(
   port: number,
   pathname: string,
+  timeoutMs = 10_000,
 ): Promise<{
   status: number;
   raw: Buffer;
@@ -137,13 +143,20 @@ function wireGet(
   cacheControl: string | null;
 }> {
   return new Promise((resolve, reject) => {
-    http
-      .get(
-        { host: '127.0.0.1', port, path: pathname, headers: { 'accept-encoding': 'gzip, br' } },
-        (res) => {
-          const chunks: Buffer[] = [];
-          res.on('data', (c: Buffer) => chunks.push(c));
-          res.on('end', () =>
+    let settled = false;
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn();
+    };
+    const req = http.get(
+      { host: '127.0.0.1', port, path: pathname, headers: { 'accept-encoding': 'gzip, br' } },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c: Buffer) => chunks.push(c));
+        res.on('end', () =>
+          finish(() =>
             resolve({
               status: res.statusCode ?? 0,
               raw: Buffer.concat(chunks),
@@ -151,11 +164,17 @@ function wireGet(
               vary: (res.headers['vary'] as string | undefined) ?? null,
               cacheControl: (res.headers['cache-control'] as string | undefined) ?? null,
             }),
-          );
-          res.on('error', reject);
-        },
-      )
-      .on('error', reject);
+          ),
+        );
+        res.on('error', (err) => finish(() => reject(err)));
+      },
+    );
+    req.on('error', (err) => finish(() => reject(err)));
+    const timer = setTimeout(() => {
+      const err = new Error(`wireGet timeout after ${timeoutMs}ms for ${pathname}`);
+      req.destroy(err);
+      finish(() => reject(err));
+    }, timeoutMs);
   });
 }
 

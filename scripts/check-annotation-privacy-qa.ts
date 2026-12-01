@@ -101,7 +101,10 @@ if (process.argv.includes('--serve')) {
   // credentials cannot fall through to the developer's real mail configuration.
   const server = spawn(process.execPath, [path.join(root, 'node_modules/astro', typeof pkg.bin === 'string' ? pkg.bin : pkg.bin.astro), 'dev', '--root', root, '--ignore-lock', '--host', 'localhost', '--port', '4322'], { cwd: scratchDir, env, stdio: 'inherit', windowsHide: true });
   process.on('SIGINT', () => server.kill());
-  server.on('exit', code => { process.exitCode = code ?? 0; });
+  server.on('exit', (code) => {
+    const serverCode = code ?? 0;
+    process.exitCode = serverCode !== 0 ? serverCode : failed > 0 ? 1 : 0;
+  });
 } else {
   for (const suffix of ['', '-journal', '-wal', '-shm']) { try { fs.rmSync(scratch + suffix, { force: true }); } catch {} }
   try { fs.rmdirSync(scratchDir); } catch {}

@@ -163,6 +163,7 @@ try {
 
   /* toolbar dismissal on an outside click */
   const sel2 = await dragSelect(pagePhone, 'b_p_4', { to: 260 });
+  check('phone: drag selection produces a selection', Boolean(sel2), { sel2 });
   if (sel2) {
     check('phone: drag selection opens the toolbar', await visible(pagePhone, '[data-marginalia-affordance]'));
     const phoneToolbar = await pagePhone.locator('[data-marginalia-affordance]').boundingBox();
@@ -307,8 +308,10 @@ try {
   {
     const quoteBlock = await pageA.evaluate(() => document.querySelector('[data-block-type="quote"][data-block-id]')?.getAttribute('data-block-id'));
     evidence.notes.quoteBlock = quoteBlock;
+    check('article contains a quote block', Boolean(quoteBlock), { quoteBlock });
     if (quoteBlock) {
       const qsel = await dragSelect(pageA, quoteBlock, { from: 20, to: 260 });
+      check('quote-block drag selection succeeded', Boolean(qsel), { quoteBlock, qsel });
       if (qsel) {
         await pageA.locator('[data-marginalia-note]').click();
         await pageA.locator('#note-body').click();
@@ -321,26 +324,26 @@ try {
         await pageA.waitForLoadState('load');
         await pageA.waitForFunction((id) => Boolean(document.querySelector(`[data-note-id="${id}"]`)), qId, { timeout: 10000 });
         check('quote-block note paints its anchor', await pageA.locator(`[data-note-anchor="${qId}"]`).count() > 0);
-
-        /* reply through the rail, then check the other account can flag it */
-        await pageA.locator(`[data-note-id="${publicId}"]`).getByText('Reply', { exact: true }).click();
-        /* The reply form and the edit form share the card; each carries its own id. */
-        await pageA.locator(`#reply-${publicId}`).fill(`Brutal reply ${stamp}`);
-        await pageA.getByRole('button', { name: 'Post reply' }).click();
-        await pageA.waitForLoadState('load');
-        await pageA.waitForTimeout(300);
-        check('reply appears under its note', (await pageA.locator(`[data-note-id="${publicId}"]`).innerText()).includes(`Brutal reply ${stamp}`));
-        /* A stranger must be able to report a reply: the control used to live
-           inside the reply/edit block, which a reply never opens. */
-        await pageB.goto(article);
-        await pageB.waitForTimeout(300);
-        await pageB.locator(`[data-note-id="${publicId}"] .note-reply`).first().scrollIntoViewIfNeeded();
-        const strangerReply = await pageB.locator(`[data-note-id="${publicId}"] .note-reply`).first().innerText();
-        check('a stranger reply exposes the Report control', /report/i.test(strangerReply), strangerReply.slice(0, 200));
-        const ownReply = await pageA.locator(`[data-note-id="${publicId}"] .note-reply`).first().innerText();
-        check('my own reply shows controls without Report', /edit/i.test(ownReply) && !/^report$/im.test(ownReply.trim()), ownReply.slice(0, 200));
       }
     }
+
+    /* reply through the rail, then check the other account can flag it */
+    await pageA.locator(`[data-note-id="${publicId}"]`).getByText('Reply', { exact: true }).click();
+    /* The reply form and the edit form share the card; each carries its own id. */
+    await pageA.locator(`#reply-${publicId}`).fill(`Brutal reply ${stamp}`);
+    await pageA.getByRole('button', { name: 'Post reply' }).click();
+    await pageA.waitForLoadState('load');
+    await pageA.waitForTimeout(300);
+    check('reply appears under its note', (await pageA.locator(`[data-note-id="${publicId}"]`).innerText()).includes(`Brutal reply ${stamp}`));
+    /* A stranger must be able to report a reply: the control used to live
+       inside the reply/edit block, which a reply never opens. */
+    await pageB.goto(article);
+    await pageB.waitForTimeout(300);
+    await pageB.locator(`[data-note-id="${publicId}"] .note-reply`).first().scrollIntoViewIfNeeded();
+    const strangerReply = await pageB.locator(`[data-note-id="${publicId}"] .note-reply`).first().innerText();
+    check('a stranger reply exposes the Report control', /report/i.test(strangerReply), strangerReply.slice(0, 200));
+    const ownReply = await pageA.locator(`[data-note-id="${publicId}"] .note-reply`).first().innerText();
+    check('my own reply shows controls without Report', /edit/i.test(ownReply) && !/^report$/im.test(ownReply.trim()), ownReply.slice(0, 200));
   }
 
   /* ---- revision + sort composition, ask form, malformed rev ------------ */
@@ -455,6 +458,7 @@ try {
   await pagePhone.goto(article);
   await pagePhone.waitForTimeout(300);
   const psel = await dragSelect(pagePhone, 'b_p_4', { from: 16, to: 200 });
+  check('phone: drag selection for composer succeeded', Boolean(psel), { psel });
   if (psel) {
     await pagePhone.locator('[data-marginalia-note]').click();
     const composer = pagePhone.locator(COMPOSER);

@@ -83,7 +83,7 @@
       "passed": true,
       "detail": {
         "x": 209.4765625,
-        "y": 522.9375,
+        "y": 567.734375,
         "width": 238.703125,
         "height": 29.734375
       }
@@ -98,7 +98,7 @@
       "passed": true,
       "detail": {
         "open": true,
-        "value": "Brutal private note muzyiahy — typed with the keyboard."
+        "value": "Brutal private note mx3mc5ro — typed with the keyboard."
       }
     },
     {
@@ -110,6 +110,13 @@
       }
     },
     {
+      "label": "phone: drag selection produces a selection",
+      "passed": true,
+      "detail": {
+        "sel2": "one machine, cache invali"
+      }
+    },
+    {
       "label": "phone: drag selection opens the toolbar",
       "passed": true,
       "detail": null
@@ -118,8 +125,8 @@
       "label": "phone: toolbar inside viewport bounds",
       "passed": true,
       "detail": {
-        "x": 44.2265625,
-        "y": 316.1875,
+        "x": 44.2109375,
+        "y": 316.03125,
         "width": 238.703125,
         "height": 29.734375
       }
@@ -134,7 +141,7 @@
       "passed": true,
       "detail": {
         "status": 201,
-        "id": "mpvulpe7d23di6"
+        "id": "nypryty2vi7j42"
       }
     },
     {
@@ -145,7 +152,7 @@
     {
       "label": "private note labelled \"Only you\" to its owner",
       "passed": true,
-      "detail": "COMMENT · ONLY YOU\n\nery team I have joined has had\n\nBrutal private note muzyiahy — typed with the keyboard.\n\nQA-BRUTAL-A"
+      "detail": "COMMENT · ONLY YOU\n\nery team I have joined has had\n\nBrutal private note mx3mc5ro — typed with the keyboard.\n\nQA-BRUTAL-A"
     },
     {
       "label": "private note anchor painted on its sentence",
@@ -156,7 +163,7 @@
       "label": "public note created",
       "passed": true,
       "detail": {
-        "id": "1wkmki77nt69au"
+        "id": "nhw9dkwn4hx5pi"
       }
     },
     {
@@ -229,8 +236,8 @@
       "label": "scroll position survives the highlight reload",
       "passed": true,
       "detail": {
-        "scrollBefore": 66,
-        "scrollAfter": 66
+        "scrollBefore": 110,
+        "scrollAfter": 110
       }
     },
     {
@@ -249,6 +256,21 @@
       "passed": true,
       "detail": {
         "marks": 1
+      }
+    },
+    {
+      "label": "article contains a quote block",
+      "passed": true,
+      "detail": {
+        "quoteBlock": "b_qu_h"
+      }
+    },
+    {
+      "label": "quote-block drag selection succeeded",
+      "passed": true,
+      "detail": {
+        "quoteBlock": "b_qu_h",
+        "qsel": "e TTL is not a cache policy"
       }
     },
     {
@@ -271,12 +293,12 @@
     {
       "label": "a stranger reply exposes the Report control",
       "passed": true,
-      "detail": "COMMENT\n\nBrutal reply muzyiahy\n\nQA-BRUTAL-A-MUZYIAHY\n·\nJUST NOW\n·\nLINK\n\nREPORT"
+      "detail": "COMMENT\n\nBrutal reply mx3mc5ro\n\nQA-BRUTAL-A-MX3MC5RO\n·\nJUST NOW\n·\nLINK\n\nREPORT"
     },
     {
       "label": "my own reply shows controls without Report",
       "passed": true,
-      "detail": "COMMENT\n\nBrutal reply muzyiahy\n\nQA-BRUTAL-A-MUZYIAHY\n·\nJUST NOW\n·\nLINK\n\nEDIT\nDELETE"
+      "detail": "COMMENT\n\nBrutal reply mx3mc5ro\n\nQA-BRUTAL-A-MX3MC5RO\n·\nJUST NOW\n·\nLINK\n\nEDIT\nDELETE"
     },
     {
       "label": "revision banner shows for ?rev=3",
@@ -356,7 +378,7 @@
       "label": "fork opens a different seedling of my own",
       "passed": true,
       "detail": {
-        "url": "/w/cache-invalidation-is-a-distributed-problem-fork-we6lsj",
+        "url": "/w/cache-invalidation-is-a-distributed-problem-fork-9cdvu7",
         "isDifferentPost": true,
         "seedling": true,
         "ancestor": true
@@ -386,13 +408,20 @@
       "detail": null
     },
     {
+      "label": "phone: drag selection for composer succeeded",
+      "passed": true,
+      "detail": {
+        "psel": "n one machine, cach"
+      }
+    },
+    {
       "label": "phone: composer stays inside the viewport",
       "passed": true,
       "detail": {
         "x": 12,
-        "y": 59.515625,
+        "y": 345.5,
         "width": 366,
-        "height": 772.484375
+        "height": 486.5
       }
     },
     {
@@ -411,24 +440,24 @@
       "label": "promote opens the seedling in the editor",
       "passed": true,
       "detail": {
-        "url": "/studio/edit/brutal-fragment-muzyiahy-grows-into-a-post-lzrpif",
+        "url": "/studio/edit/brutal-fragment-mx3mc5ro-grows-into-a-post-krhkeu",
         "onEditor": true,
-        "title": "Brutal fragment muzyiahy — grows into a post.",
-        "firstBlock": "                  Brutal fragment muzyiahy — grows into a post.\n                "
+        "title": "Brutal fragment mx3mc5ro — grows into a post.",
+        "firstBlock": "Brutal fragment mx3mc5ro — grows into a post."
       }
     },
     {
       "label": "draft saves and stays private",
       "passed": true,
       "detail": {
-        "url": "/studio/edit/brutal-fragment-muzyiahy-grows-into-a-post-lzrpif"
+        "url": "/studio/edit/brutal-fragment-mx3mc5ro-grows-into-a-post-krhkeu"
       }
     },
     {
       "label": "published post is readable at its URL",
       "passed": true,
       "detail": {
-        "slug": "brutal-fragment-muzyiahy-grows-into-a-post-lzrpif",
+        "slug": "brutal-fragment-mx3mc5ro-grows-into-a-post-krhkeu",
         "status": 200
       }
     },
@@ -436,7 +465,7 @@
       "label": "same browser keeps the session across navigations",
       "passed": true,
       "detail": {
-        "handle": "qa-brutal-a-muzyiahy"
+        "handle": "qa-brutal-a-mx3mc5ro"
       }
     },
     {
@@ -461,22 +490,22 @@
       "label": "a second browser appears in the live reader count",
       "passed": true,
       "detail": {
-        "b": " · 3 reading now"
+        "b": " · 4 reading now"
       }
     },
     {
       "label": "the first browser sees the same live count",
       "passed": true,
       "detail": {
-        "a": " · 3 reading now",
-        "b": " · 3 reading now"
+        "a": " · 4 reading now",
+        "b": " · 4 reading now"
       }
     },
     {
       "label": "the presence heartbeat reports the live count",
       "passed": true,
       "detail": {
-        "readers": 3
+        "readers": 4
       }
     },
     {
@@ -494,19 +523,19 @@
   "consoleErrors": [],
   "requests": [],
   "notes": {
-    "handleA": "qa-brutal-a-muzyiahy",
-    "handleB": "qa-brutal-b-muzyiahy",
+    "handleA": "qa-brutal-a-mx3mc5ro",
+    "handleB": "qa-brutal-b-mx3mc5ro",
     "quoteBlock": "b_qu_h",
-    "forkSlug": "/w/cache-invalidation-is-a-distributed-problem-fork-we6lsj",
+    "forkSlug": "/w/cache-invalidation-is-a-distributed-problem-fork-9cdvu7",
     "editor": {
-      "url": "/studio/edit/brutal-fragment-muzyiahy-grows-into-a-post-lzrpif",
+      "url": "/studio/edit/brutal-fragment-mx3mc5ro-grows-into-a-post-krhkeu",
       "onEditor": true,
-      "title": "Brutal fragment muzyiahy — grows into a post.",
-      "firstBlock": "                  Brutal fragment muzyiahy — grows into a post.\n                "
+      "title": "Brutal fragment mx3mc5ro — grows into a post.",
+      "firstBlock": "Brutal fragment mx3mc5ro — grows into a post."
     },
     "published": {
-      "url": "/w/brutal-fragment-muzyiahy-grows-into-a-post-lzrpif",
-      "body": "Skip to content\nStrata\nWRITING\nTOPICS\nCONSTELLATIONS\nLISTS\nABOUT\nWRITE\nSEARCH⌘K\nINBOX\nAA\nSEEDLING\nEDIT DRAFT →\nOCTOBER 8, 2026\nREVISED 2× · TODAY\nBrutal post muzyiahy\n\nWritten by the browser harness.\n"
+      "url": "/w/brutal-fragment-mx3mc5ro-grows-into-a-post-krhkeu",
+      "body": "Skip to content\nStrata\nWRITING\nTOPICS\nCONSTELLATIONS\nLISTS\nABOUT\nSTUDIO\nWRITE\nSEARCH⌘K\nREADING\nINBOX\nSETTINGS\nAA\nSEEDLING\nEDIT DRAFT →\nNOVEMBER 30, 2026\nREVISED 2× · TODAY\nBrutal post mx3mc5ro\n\nWritte"
     },
     "publishedCodeColors": 0,
     "createdNotes": 4,

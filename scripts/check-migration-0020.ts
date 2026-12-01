@@ -125,7 +125,7 @@ try {
   /* 1. The old schema, for real                                            */
   /* ---------------------------------------------------------------------- */
 
-  await apply(client, migrationDir((t) => t !== TAG, 'before'));
+  await apply(client, migrationDir((t) => t < TAG, 'before'));
 
   ok(
     'pre-state: annotations.post_id is NOT NULL (so this is the old schema)',
