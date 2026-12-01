@@ -1,5 +1,6 @@
 ---
 import Base from '../../layouts/Base.astro';
+import WorkspaceNav from '../../components/WorkspaceNav.astro';
 import Prose from '../../components/Prose.astro';
 import { getIdentity } from '../../lib/repo/auth';
 import { myPostHealth } from '../../lib/repo/studio';
@@ -113,9 +114,10 @@ const doneCount = steps.filter((s) => s.done).length;
   title="First loom"
   description="Take one post through the whole loop: revise it, publish it, and see what the reader saw."
   noindex
+  identity={identity}
 >
-  <main id="main">
-    <section class="shell">
+  <WorkspaceNav group="write" current="loom" signedIn={Boolean(identity.userId)} handle={identity.handle} />
+  <section class="shell py-12">
       <div class="max-w-prose">
         <p class="meta"><a href="/studio" class="no-underline hover:text-ink">Studio</a> · First loom</p>
         <h1 class="mt-3 text-3xl">First loom</h1>
@@ -309,5 +311,4 @@ const doneCount = steps.filter((s) => s.done).length;
         }
       </div>
     </section>
-  </main>
 </Base>

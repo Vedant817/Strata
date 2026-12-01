@@ -1,7 +1,7 @@
 ---
 import Base from '../layouts/Base.astro';
+import WorkspaceNav from '../components/WorkspaceNav.astro';
 import { getIdentity } from '../lib/repo/auth';
-import { ANON_COOKIE } from '../lib/prefs';
 import { listCaptures } from '../lib/repo/studio';
 
 /**
@@ -21,7 +21,6 @@ import { listCaptures } from '../lib/repo/studio';
  */
 
 const identity = await getIdentity(Astro.cookies);
-const anonId = Astro.cookies.get(ANON_COOKIE)?.value ?? identity.anonId ?? '';
 
 // Share sheets send `text`; some send only a URL, some only a title.
 const q = Astro.url.searchParams;
@@ -38,7 +37,8 @@ const suggested = incoming
   : 'The sentence you do not want to lose…';
 ---
 
-<Base title="Capture" description="Get a fragment down before it is gone." noindex>
+<Base title="Capture" description="Get a fragment down before it is gone." noindex identity={identity}>
+  <WorkspaceNav group="write" current="capture" signedIn={Boolean(identity.userId)} handle={identity.handle} />
   <section class="shell max-w-2xl py-12">
     <p class="meta">Writer Studio</p>
     <h1 class="mt-3 text-3xl">Capture</h1>
@@ -61,7 +61,7 @@ const suggested = incoming
     }
 
     {
-      identity.userId ? (
+      !identity.userId ? (
         <div class="mt-8 border border-rule p-6">
           <p class="text-[0.9375rem] text-ink-2">
             Captures belong to a claimed handle, so they survive losing the

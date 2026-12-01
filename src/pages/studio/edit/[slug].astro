@@ -1,5 +1,6 @@
 ---
 import Base from '../../../layouts/Base.astro';
+import WorkspaceNav from '../../../components/WorkspaceNav.astro';
 import { resolvePrefs, ANON_COOKIE } from '../../../lib/prefs';
 import { getIdentity } from '../../../lib/repo/auth';
 import { getPostBySlug } from '../../../lib/repo/posts';
@@ -66,7 +67,8 @@ function blockText(b: (typeof doc.blocks)[number]): string {
 }
 ---
 
-<Base title={`Editing · ${doc.title}`} description={`Editing ${doc.title}.`} prefs={prefs} noindex>
+<Base title={`Editing · ${doc.title}`} description={`Editing ${doc.title}.`} prefs={prefs} noindex identity={identity}>
+  <WorkspaceNav group="write" current="studio" signedIn={Boolean(identity.userId)} handle={identity.handle} />
   <header class="shell border-b border-rule py-12">
     <div class="max-w-2xl">
       <p class="meta">
@@ -100,7 +102,7 @@ function blockText(b: (typeof doc.blocks)[number]): string {
         </p>
       )}
 
-      <form method="post" action="/api/studio">
+      <form method="post" action="/api/studio" data-draft-form data-has-draft={hasDraft ? '1' : '0'}>
         <input type="hidden" name="action" value="save-draft" />
         <input type="hidden" name="postId" value={post.id} />
         <input type="hidden" name="count" value={doc.blocks.length} />
@@ -201,9 +203,7 @@ function blockText(b: (typeof doc.blocks)[number]): string {
                   rows={Math.min(12, Math.max(3, Math.ceil(blockText(b).length / 90)))}
                   maxlength={20000}
                   class="mt-2 w-full resize-y border border-rule bg-paper px-3 py-2 text-[0.9375rem] leading-relaxed focus:border-accent focus:outline-none"
-                >
-                  {blockText(b)}
-                </textarea>
+                >{blockText(b)}</textarea>
               ) : b.type === 'heading' ? (
                 <div class="mt-2 flex gap-2">
                   <select
@@ -228,9 +228,7 @@ function blockText(b: (typeof doc.blocks)[number]): string {
                     rows={3}
                     maxlength={20000}
                     class="mt-2 w-full resize-y border border-rule bg-paper px-3 py-2 text-[0.9375rem] leading-relaxed italic focus:border-accent focus:outline-none"
-                  >
-                    {b.text}
-                  </textarea>
+                  >{b.text}</textarea>
                   <input
                     name={`b_${i}_attr`}
                     value={b.attribution}
@@ -266,9 +264,7 @@ function blockText(b: (typeof doc.blocks)[number]): string {
                     rows={3}
                     maxlength={20000}
                     class="mt-2 w-full resize-y border border-rule bg-paper px-3 py-2 text-[0.9375rem] leading-relaxed focus:border-accent focus:outline-none"
-                  >
-                    {b.text}
-                  </textarea>
+                  >{b.text}</textarea>
                 </>
               ) : b.type === 'code' ? (
                 <>
@@ -312,9 +308,7 @@ function blockText(b: (typeof doc.blocks)[number]): string {
                     maxlength={60000}
                     spellcheck={false}
                     class="mt-2 w-full resize-y border border-rule bg-paper px-3 py-2 font-mono text-[0.8125rem] leading-relaxed focus:border-accent focus:outline-none"
-                  >
-                    {b.code}
-                  </textarea>
+                  >{b.code}</textarea>
                   <input
                     name={`b_${i}_caption`}
                     value={b.caption}
@@ -332,9 +326,7 @@ function blockText(b: (typeof doc.blocks)[number]): string {
                     maxlength={20000}
                     aria-label="List items, one per line"
                     class="mt-2 w-full resize-y border border-rule bg-paper px-3 py-2 text-[0.9375rem] leading-relaxed focus:border-accent focus:outline-none"
-                  >
-                    {b.items.join('\n')}
-                  </textarea>
+                  >{b.items.join('\n')}</textarea>
                   <p class="meta mt-1">One item per line.{b.ordered ? ' Ordered.' : ''}</p>
                 </>
               ) : b.type === 'primer' ? (
@@ -351,9 +343,7 @@ function blockText(b: (typeof doc.blocks)[number]): string {
                     rows={3}
                     maxlength={20000}
                     class="mt-2 w-full resize-y border border-rule bg-paper px-3 py-2 text-[0.9375rem] leading-relaxed focus:border-accent focus:outline-none"
-                  >
-                    {b.text}
-                  </textarea>
+                  >{b.text}</textarea>
                 </>
               ) : b.type === 'interactive' ? (
                 <>
@@ -442,7 +432,7 @@ function blockText(b: (typeof doc.blocks)[number]): string {
           summary is required — it is the entry future readers see in the
           history, and a revision without one is a gap in the record.
         </p>
-        <form method="post" action="/api/studio" class="mt-4 max-w-xl">
+        <form method="post" action="/api/studio" class="mt-4 max-w-xl" data-publish-form>
           <input type="hidden" name="action" value="publish" />
           <input type="hidden" name="postId" value={post.id} />
           <input type="hidden" name="returnTo" value={returnTo} />
@@ -494,24 +484,73 @@ function blockText(b: (typeof doc.blocks)[number]): string {
      *   reorder here renames every `b_<n>_*` name, id and label pairing to match
      *   the new position.
      */
+    const draftForm = document.querySelector<HTMLFormElement>('[data-draft-form]');
+    const publishForm = document.querySelector<HTMLFormElement>('[data-publish-form]');
+    let draftDirty = false;
+    let editSeq = 0;
+    const markDraftDirty = () => {
+      draftDirty = true;
+      editSeq += 1;
+    };
+    draftForm?.addEventListener('input', markDraftDirty);
+    draftForm?.addEventListener('change', markDraftDirty);
+
+    publishForm?.addEventListener('submit', async (e) => {
+      if (!draftForm) return;
+      const needsSync = draftDirty || draftForm.dataset.hasDraft !== '1';
+      if (!needsSync || publishForm.dataset.synced === '1') return;
+      e.preventDefault();
+      const btn = publishForm.querySelector<HTMLButtonElement>('button[type="submit"]');
+      if (btn) btn.disabled = true;
+      try {
+        while (draftDirty || draftForm.dataset.hasDraft !== '1') {
+          const seqBeforeSave = editSeq;
+          const res = await fetch('/api/studio', {
+            method: 'POST',
+            body: new FormData(draftForm),
+          });
+          const landed = new URL(res.url, window.location.origin);
+          if (!res.ok || landed.searchParams.has('studioError')) {
+            window.location.href = res.url;
+            return;
+          }
+          draftForm.dataset.hasDraft = '1';
+          if (editSeq === seqBeforeSave) {
+            draftDirty = false;
+            break;
+          }
+        }
+        publishForm.dataset.synced = '1';
+        publishForm.submit();
+      } catch {
+        if (btn) btn.disabled = false;
+      }
+    });
+
     const list = document.querySelector<HTMLUListElement>('[data-block-list]');
     if (list) {
-      const FIELD = /\bb_(\d+)_(id|order|layer|text|textarea|title|quote|kind|remove)\b/;
+      const FIELD = /\bb_(\d+)(__f_|_)/;
 
       const fields = (li: HTMLElement) =>
         Array.from(li.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('input, textarea, select'));
 
-      /** Rewrite every index-keyed field name/id under `li` to position `to`. */
+      /** Rewrite every index-keyed field name/id/label pairing under `li` to position `to`. */
       function renumber(li: HTMLElement, to: number) {
         for (const el of fields(li)) {
-          if (el.name) el.name = el.name.replace(FIELD, `b_${to}_$2`);
-          if (el.id) el.id = el.id.replace(FIELD, `b_${to}_$2`);
+          if (el.name) el.name = el.name.replace(FIELD, `b_${to}$2`);
+          if (el.id) el.id = el.id.replace(FIELD, `b_${to}$2`);
         }
         // `for=` on the row's own labels has to follow, or clicking "Order" would
         // focus whichever block used to own that id.
         for (const label of li.querySelectorAll<HTMLLabelElement>('label[for]')) {
-          label.htmlFor = label.htmlFor.replace(FIELD, `b_${to}_$2`);
+          label.htmlFor = label.htmlFor.replace(FIELD, `b_${to}$2`);
         }
+        const slot = li.querySelector<HTMLElement>('[data-artifact-slot]');
+        if (slot) slot.dataset.artifactSlot = String(to);
+        const up = li.querySelector<HTMLButtonElement>('[data-move="up"]');
+        const down = li.querySelector<HTMLButtonElement>('[data-move="down"]');
+        if (up) up.setAttribute('aria-label', `Move block ${to + 1} up`);
+        if (down) down.setAttribute('aria-label', `Move block ${to + 1} down`);
       }
 
       /** Re-state order inputs and the visible position counter after any move. */
@@ -573,6 +612,7 @@ function blockText(b: (typeof doc.blocks)[number]): string {
         e.preventDefault();
         dragging?.removeAttribute('data-dragging');
         dragging = null;
+        markDraftDirty();
         resync();
       };
       list.addEventListener('drop', drop);
@@ -582,6 +622,7 @@ function blockText(b: (typeof doc.blocks)[number]): string {
         const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-move]');
         if (!btn) return;
         e.preventDefault();
+        markDraftDirty();
         move(btn.closest<HTMLElement>('li[data-block]')!, btn.dataset.move === 'up' ? -1 : 1);
       });
 
@@ -592,6 +633,7 @@ function blockText(b: (typeof doc.blocks)[number]): string {
         const li = (e.target as HTMLElement).closest<HTMLElement>('li[data-block]');
         if (!li) return;
         e.preventDefault();
+        markDraftDirty();
         move(li, e.key === 'ArrowUp' ? -1 : 1);
       });
 
@@ -690,6 +732,7 @@ function blockText(b: (typeof doc.blocks)[number]): string {
         }
         rowsWrap.appendChild(fragment);
         renumberRows();
+        builder.closest('form')?.dispatchEvent(new Event('change', { bubbles: true }));
         refresh();
       });
 
@@ -699,6 +742,7 @@ function blockText(b: (typeof doc.blocks)[number]): string {
         e.preventDefault();
         btn.closest<HTMLElement>('[data-artifact-row]')?.remove();
         renumberRows();
+        builder.closest('form')?.dispatchEvent(new Event('change', { bubbles: true }));
         refresh();
       });
 

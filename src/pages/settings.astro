@@ -1,5 +1,6 @@
 ---
 import Base from '../layouts/Base.astro';
+import WorkspaceNav from '../components/WorkspaceNav.astro';
 import { getIdentity } from '../lib/repo/auth';
 import { SESSION_COOKIE } from '../lib/repo/auth';
 import { listDeviceSessions } from '../lib/repo/device-sessions';
@@ -41,7 +42,7 @@ const profile = identity.userId ? await getProfile(identity.userId) : null;
 const devices = identity.userId
   ? await listDeviceSessions(identity.userId, Astro.cookies.get(SESSION_COOKIE)?.value ?? null)
   : [];
-const passkeys = identity.userId ? await listPasskeys(identity.userId) : [];null;
+const passkeys = identity.userId ? await listPasskeys(identity.userId) : [];
 /* Does anyone on this site have a passkey? Only a count, and only to decide
    whether offering sign-in is worth a line of copy: a passkey only exists after
    a handle has been claimed, so on a site with none enrolled the button would
@@ -54,6 +55,9 @@ const density = localDensity ?? profile?.density ?? 'comfortable';
 const theme = localTheme ?? profile?.theme ?? 'paper';
 
 const saved = Astro.url.searchParams.get('saved') === '1';
+const savedScopeCopy = identity.userId
+  ? 'Saved. This device and your account now agree.'
+  : 'Saved for this browser.';
 const error = Astro.url.searchParams.get('settingsError');
 const keysError = Astro.url.searchParams.get('keysError');
 const keysDone = Astro.url.searchParams.get('keysDone');
@@ -62,7 +66,8 @@ const myKeys = identity.userId ? await listKeys(identity.userId) : [];
 const keyByProvider = new Map(myKeys.map((k) => [k.providerId, k]));
 ---
 
-<Base title="Reading settings" description="How Strata reads to you." prefs={cookiePrefs} noindex>
+<Base title="Reading settings" description="How Strata reads to you." prefs={cookiePrefs} noindex identity={identity}>
+  <WorkspaceNav group="read" current="settings" signedIn={Boolean(identity.userId)} handle={identity.handle} />
   <div class="shell py-16">
     <div class="max-w-xl">
       <p class="meta">Settings</p>
@@ -75,7 +80,7 @@ const keyByProvider = new Map(myKeys.map((k) => [k.providerId, k]));
       {
         saved && (
           <p class="mt-6 border-l-2 border-pine pl-3 text-[0.9375rem] text-pine" role="status">
-            Saved. This device and your account now agree.
+            {savedScopeCopy}
           </p>
         )
       }
@@ -85,99 +90,94 @@ const keyByProvider = new Map(myKeys.map((k) => [k.providerId, k]));
         </p>
       )}
 
+      <form method="post" action="/api/settings" class="mt-8 space-y-8">
+        <input type="hidden" name="returnTo" value="/settings" />
+
+        <fieldset>
+          <legend class="text-[1.0625rem] font-medium">How deep should I read?</legend>
+          <p class="mt-1 text-[0.9375rem] leading-relaxed text-ink-2">
+            The same on every post. You can still change depth per post from
+            the dial on the article.
+          </p>
+          <div class="mt-3 space-y-2">
+            {DEPTHS.map((d) => (
+              <label class="flex cursor-pointer items-start gap-3 border border-rule p-3">
+                <input
+                  type="radio"
+                  name="depth"
+                  value={d}
+                  checked={depth === d}
+                  class="mt-1 accent-[var(--accent)]"
+                />
+                <span>
+                  <span class="block font-medium">{DEPTH_LABEL[d]}</span>
+                  <span class="mt-0.5 block text-[0.875rem] text-ink-2">{DEPTH_HINT[d]}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend class="text-[1.0625rem] font-medium">How much space?</legend>
+          <p class="mt-1 text-[0.9375rem] leading-relaxed text-ink-2">
+            Line height and measure. Compact fits more of a long argument on
+            a screen.
+          </p>
+          <div class="mt-3 flex flex-wrap gap-2">
+            {DENSITIES.map((d) => (
+              <label class="flex cursor-pointer items-center gap-2 border border-rule px-3 py-2">
+                <input
+                  type="radio"
+                  name="density"
+                  value={d}
+                  checked={density === d}
+                  class="accent-[var(--accent)]"
+                />
+                <span class="text-[0.9375rem] capitalize">{d}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend class="text-[1.0625rem] font-medium">Which paper?</legend>
+          <p class="mt-1 text-[0.9375rem] leading-relaxed text-ink-2">
+            Ink is a dark surface with the same palette inverted; code keeps
+            its own colors in both.
+          </p>
+          <div class="mt-3 flex flex-wrap gap-2">
+            {THEMES.map((t) => (
+              <label class="flex cursor-pointer items-center gap-2 border border-rule px-3 py-2">
+                <input
+                  type="radio"
+                  name="theme"
+                  value={t}
+                  checked={theme === t}
+                  class="accent-[var(--accent)]"
+                />
+                <span class="text-[0.9375rem] capitalize">{t === 'ink' ? 'Ink (dark)' : 'Paper (light)'}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+
+        <button
+          type="submit"
+          class="border border-ink bg-ink px-4 py-2 text-[0.9375rem] text-paper transition-colors hover:border-accent hover:bg-accent"
+        >
+          Save settings
+        </button>
+      </form>
+
       {
-        identity.userId ? (
-          <form method="post" action="/api/settings" class="mt-8 space-y-8">
-            <input type="hidden" name="returnTo" value="/settings" />
-
-            <fieldset>
-              <legend class="text-[1.0625rem] font-medium">How deep should I read?</legend>
-              <p class="mt-1 text-[0.9375rem] leading-relaxed text-ink-2">
-                The same on every post. You can still change depth per post from
-                the dial on the article.
-              </p>
-              <div class="mt-3 space-y-2">
-                {DEPTHS.map((d) => (
-                  <label class="flex cursor-pointer items-start gap-3 border border-rule p-3">
-                    <input
-                      type="radio"
-                      name="depth"
-                      value={d}
-                      checked={depth === d}
-                      class="mt-1 accent-[var(--accent)]"
-                    />
-                    <span>
-                      <span class="block font-medium">{DEPTH_LABEL[d]}</span>
-                      <span class="mt-0.5 block text-[0.875rem] text-ink-2">{DEPTH_HINT[d]}</span>
-                    </span>
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-
-            <fieldset>
-              <legend class="text-[1.0625rem] font-medium">How much space?</legend>
-              <p class="mt-1 text-[0.9375rem] leading-relaxed text-ink-2">
-                Line height and measure. Compact fits more of a long argument on
-                a screen.
-              </p>
-              <div class="mt-3 flex flex-wrap gap-2">
-                {DENSITIES.map((d) => (
-                  <label class="flex cursor-pointer items-center gap-2 border border-rule px-3 py-2">
-                    <input
-                      type="radio"
-                      name="density"
-                      value={d}
-                      checked={density === d}
-                      class="accent-[var(--accent)]"
-                    />
-                    <span class="text-[0.9375rem] capitalize">{d}</span>
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-
-            <fieldset>
-              <legend class="text-[1.0625rem] font-medium">Which paper?</legend>
-              <p class="mt-1 text-[0.9375rem] leading-relaxed text-ink-2">
-                Ink is a dark surface with the same palette inverted; code keeps
-                its own colors in both.
-              </p>
-              <div class="mt-3 flex flex-wrap gap-2">
-                {THEMES.map((t) => (
-                  <label class="flex cursor-pointer items-center gap-2 border border-rule px-3 py-2">
-                    <input
-                      type="radio"
-                      name="theme"
-                      value={t}
-                      checked={theme === t}
-                      class="accent-[var(--accent)]"
-                    />
-                    <span class="text-[0.9375rem] capitalize">{t === 'ink' ? 'Ink (dark)' : 'Paper (light)'}</span>
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-
-            <button
-              type="submit"
-              class="border border-ink bg-ink px-4 py-2 text-[0.9375rem] text-paper transition-colors hover:border-accent hover:bg-accent"
-            >
-              Save settings
-            </button>
-          </form>
-        ) : (
+        !identity.userId && (
           <div class="mt-8 border border-rule p-4">
             <p class="text-[0.9375rem] leading-relaxed text-ink-2">
               You are reading anonymously, which is fine — your settings live in
               this browser. Claim a handle and they will follow you to the next
               device.
             </p>
-            {/* The second door, offered where a reader is already told about the
-                first. Only rendered when a passkey exists on this site at all:
-                the ceremony cannot succeed without one, so on a site where
-                nobody has enrolled, the button would lead every reader to "no
-                matching credential". */}
             {passkeysRegistered && (
               <div class="mt-5 border-t border-rule pt-4">
                 <h3 class="text-[1.0625rem] font-medium">Already have a passkey?</h3>
@@ -191,8 +191,8 @@ const keyByProvider = new Map(myKeys.map((k) => [k.providerId, k]));
               </div>
             )}
             <p class="mt-3">
-              <a href="/write" class="text-[0.9375rem] text-ink no-underline hover:text-accent">
-                Set your depth once →
+              <a href="/write#handle" class="text-[0.9375rem] text-ink no-underline hover:text-accent">
+                Claim a handle →
               </a>
             </p>
           </div>

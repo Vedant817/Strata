@@ -1,5 +1,6 @@
 ---
 import Base from '../layouts/Base.astro';
+import WorkspaceNav from '../components/WorkspaceNav.astro';
 import { getIdentity } from '../lib/repo/auth';
 import { buildConstellationDigest } from '../lib/repo/digest';
 import { listTopics } from '../lib/repo/taxonomy';
@@ -59,16 +60,15 @@ let explanation: string;
 if (!identity.anonId) {
   explanation = 'Nothing to go on yet: this browser has not read anything, so this is everything that moved.';
 } else if (digest.personalised) {
-  const sources: string[] = [];
-  if (follows > 0) sources.push(plural(follows, 'author', 'authors'));
-  if (reads > 0) sources.push(plural(reads, 'post', 'posts'));
-  const joined =
-    sources.length === 0
-      ? ''
-      : sources.length === 1
-        ? `the ${sources[0]} you follow`
-        : `the ${sources[0]} you follow and the ${sources[1]} you finished`;
-  explanation = `Ranked from ${joined}.`;
+  if (follows > 0 && reads > 0) {
+    explanation = `Ranked from the ${plural(follows, 'author', 'authors')} you follow and the ${plural(reads, 'post', 'posts')} you finished.`;
+  } else if (follows > 0) {
+    explanation = `Ranked from the ${plural(follows, 'author', 'authors')} you follow.`;
+  } else if (reads > 0) {
+    explanation = `Ranked from the ${plural(reads, 'post', 'posts')} you finished.`;
+  } else {
+    explanation = 'Ranked from what moved this week.';
+  }
 } else {
   explanation = `You have finished ${plural(reads, 'post', 'posts')}, none in a topic yet. This is everything that moved.`;
 }
@@ -78,10 +78,11 @@ if (!identity.anonId) {
   title="Your week on Strata"
   description="The posts that moved this week, and why you are seeing them."
   noindex
+  identity={identity}
 >
-  <main id="main">
-    <section class="shell">
-      <div class="max-w-2xl">
+  <WorkspaceNav group="read" current="week" signedIn={Boolean(identity.userId)} handle={identity.handle} />
+  <section class="shell">
+    <div class="max-w-2xl">
         <h1 class="mt-8 text-3xl">Your week</h1>
         <p class="meta mt-2">Since {weekOf}</p>
 
@@ -124,7 +125,7 @@ if (!identity.anonId) {
               <ul class="mt-4 flex flex-wrap gap-2">
                 {allTopics.slice(0, 12).map((t) => (
                   <li>
-                    <a href={`/t/${t.slug}`} class="meta no-underline hover:text-accent">
+                    <a href={`/topics#${t.slug}`} class="meta no-underline hover:text-accent">
                       {t.name}
                     </a>
                   </li>
@@ -135,10 +136,9 @@ if (!identity.anonId) {
         }
 
         <p class="meta mt-12 border-t border-rule pt-5 text-ink-3">
-          The same three posts go out by <a href="/digest.xml" class="no-underline hover:text-accent">RSS</a>
+          The same three posts go out by <a href="/digest.xml" class="no-underline hover:text-accent">RSS</a>{' '}
           and by email. Neither can know who is reading it, so neither pretends to.
         </p>
       </div>
     </section>
-  </main>
 </Base>

@@ -47,13 +47,33 @@ const identity = await getIdentity(Astro.cookies);
             </p>
             <ul class="mt-8 space-y-2">
               <li>
-                <a href="/writing" class="text-ink no-underline hover:text-accent">
-                  Read the writing →
+                <a href="/studio" class="text-ink no-underline hover:text-accent">
+                  Open Writer Studio →
+                </a>
+              </li>
+              <li>
+                <a href="/capture" class="text-ink no-underline hover:text-accent">
+                  Capture a fragment →
+                </a>
+              </li>
+              <li>
+                <a href="/write#import" class="text-ink no-underline hover:text-accent">
+                  Import an archive →
                 </a>
               </li>
               <li>
                 <a href={`/a/${handle}`} class="text-ink no-underline hover:text-accent">
                   Your author page →
+                </a>
+              </li>
+              <li>
+                <a href="/settings" class="text-ink no-underline hover:text-accent">
+                  Reading settings & passkeys →
+                </a>
+              </li>
+              <li>
+                <a href="/writing" class="text-ink no-underline hover:text-accent">
+                  Read the writing →
                 </a>
               </li>
             </ul>

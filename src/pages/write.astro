@@ -1,9 +1,12 @@
 ---
 import Base from '../layouts/Base.astro';
+import WorkspaceNav from '../components/WorkspaceNav.astro';
+import PasskeySignIn from '../components/PasskeySignIn.astro';
 import { resolvePrefs, ensureAnonId } from '../lib/prefs';
 import { isMailConfigured } from '../lib/mail';
 import { getIdentity, getPendingClaim } from '../lib/repo/auth';
 import { pruneClaims } from '../lib/repo/auth';
+import { anyPasskeysEnrolled } from '../lib/repo/passkeys';
 
 // Must be the minted-and-set id, not a throwaway: this value goes in a hidden
 // field and is what the claim endpoint attaches to, so a second, different id
@@ -13,9 +16,11 @@ const prefs = resolvePrefs(Astro.cookies as never, anonId);
 const identity = await getIdentity(Astro.cookies);
 void pruneClaims();
 const pending = await getPendingClaim(anonId);
+const passkeysRegistered = !identity.userId ? await anyPasskeysEnrolled() : false;
 
 const claimToken = Astro.url.searchParams.get('claim');
 const mailedHandle = Astro.url.searchParams.get('mailed') ?? '';
+const claimError = Astro.url.searchParams.get('claimError');
 const mailConfigured = isMailConfigured();
 
 /* The token in the URL is the one just requested, so it wins. Falling back to the
@@ -31,7 +36,9 @@ const claimPath = activeToken ? `/claim/${activeToken}` : null;
   description="Why this publication is different, how the writing lifecycle works, and how to claim a handle."
   noindex
   prefs={prefs}
+  identity={identity}
 >
+  <WorkspaceNav group="write" current="write" signedIn={Boolean(identity.userId)} handle={identity.handle} />
   <header class="shell border-b border-rule py-12">
     <div class="max-w-2xl">
       <p class="meta">For writers</p>
@@ -40,6 +47,31 @@ const claimPath = activeToken ? `/claim/${activeToken}` : null;
         The pitch is narrow on purpose. If you write long-form on a subject where depth, argument and
         someone being accountable for accuracy actually beat short-form social, this place is built
         for you and almost nothing else.
+      </p>
+      <p class="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2">
+        {identity.userId ? (
+          <>
+            <a
+              href="/studio"
+              class="border border-ink bg-ink px-3 py-1.5 text-[0.875rem] text-paper no-underline transition-colors hover:border-accent hover:bg-accent"
+            >
+              Open Studio →
+            </a>
+            <a href="/capture" class="meta text-ink no-underline hover:text-accent">Quick capture</a>
+            <a href="#import" class="meta text-ink no-underline hover:text-accent">Import an archive ↓</a>
+            <a href="/settings" class="meta text-ink-3 no-underline hover:text-ink">Settings</a>
+          </>
+        ) : (
+          <>
+            <a
+              href="#handle"
+              class="border border-ink bg-ink px-3 py-1.5 text-[0.875rem] text-paper no-underline transition-colors hover:border-accent hover:bg-accent"
+            >
+              Claim a handle ↓
+            </a>
+            <a href="#import" class="meta text-ink-3 no-underline hover:text-ink">Import guide</a>
+          </>
+        )}
       </p>
     </div>
   </header>
@@ -128,13 +160,26 @@ const claimPath = activeToken ? `/claim/${activeToken}` : null;
       <section id="handle" class="scroll-mt-24">
         <h2 class="text-xl">Your handle</h2>
         {
+          claimError && (
+            <div class="mt-4 border border-danger px-4 py-3" role="alert">
+              <p class="text-[0.9375rem] text-danger">{claimError}</p>
+            </div>
+          )
+        }
+        {
           identity.handle ? (
-            <div class="mt-4 border border-pine px-4 py-3">
+            <div class="mt-4 border border-pine px-4 py-4">
               <p class="text-[0.9375rem]">
                 You are writing as{' '}
                 <strong class="font-medium">@{identity.handle}</strong>. Your anonymous notes from
                 this browser were attached when you claimed it.
               </p>
+              <div class="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-rule pt-3">
+                <a href="/studio" class="meta text-ink no-underline hover:text-accent">Open Studio →</a>
+                <a href="/capture" class="meta text-ink no-underline hover:text-accent">Quick capture →</a>
+                <a href={`/a/${identity.handle}`} class="meta text-ink-2 no-underline hover:text-ink">Author page →</a>
+                <a href="/settings" class="meta text-ink-2 no-underline hover:text-ink">Settings & passkeys →</a>
+              </div>
             </div>
           ) : pending ? (
             <div class="mt-4 border border-ochre px-4 py-3">
@@ -178,6 +223,42 @@ const claimPath = activeToken ? `/claim/${activeToken}` : null;
                 </>
               )}
 
+              <details class="mt-4 border-t border-rule pt-3">
+                <summary class="meta cursor-pointer text-ink-3 hover:text-ink">
+                  Use a different handle or email
+                </summary>
+                <form method="post" action="/api/claim" class="mt-3 space-y-3">
+                  <input type="hidden" name="anon" value={anonId} />
+                  <div class="grid gap-3 sm:grid-cols-2">
+                    <label class="block">
+                      <span class="meta">Handle</span>
+                      <input
+                        name="handle"
+                        required
+                        pattern="[A-Za-z0-9][A-Za-z0-9_\-]{2,23}"
+                        placeholder="yourhandle"
+                        class="mt-1 w-full border border-rule bg-paper px-3 py-2 text-[0.9375rem] focus:border-accent focus:outline-none"
+                      />
+                    </label>
+                    <label class="block">
+                      <span class="meta">Email</span>
+                      <input
+                        name="email"
+                        type="email"
+                        required
+                        placeholder="you@example.com"
+                        class="mt-1 w-full border border-rule bg-paper px-3 py-2 text-[0.9375rem] focus:border-accent focus:outline-none"
+                      />
+                    </label>
+                  </div>
+                  <button
+                    type="submit"
+                    class="border border-ink bg-ink px-3 py-1.5 text-[0.875rem] text-paper transition-colors hover:border-accent hover:bg-accent"
+                  >
+                    Send a fresh claim link
+                  </button>
+                </form>
+              </details>
             </div>
           ) : (
             <>
@@ -228,6 +309,12 @@ const claimPath = activeToken ? `/claim/${activeToken}` : null;
                   Send me the claim link
                 </button>
               </form>
+              {passkeysRegistered && (
+                <div class="mt-4 border border-rule p-4">
+                  <p class="meta mb-2">Already have a passkey?</p>
+                  <PasskeySignIn next="/studio" />
+                </div>
+              )}
             </>
           )
         }
@@ -308,7 +395,7 @@ const claimPath = activeToken ? `/claim/${activeToken}` : null;
             </p>
           </section>
         ) : (
-          <section>
+          <section id="import" class="scroll-mt-24">
             <h2 class="text-xl">Importing an archive</h2>
             <p class="mt-3 text-[1.0625rem] leading-relaxed text-ink-2">
               Switching cost is the archive, so import is step one and it has to be excellent.
@@ -363,13 +450,80 @@ const claimPath = activeToken ? `/claim/${activeToken}` : null;
          click and take the good files down with it. */
       const MAX_BATCH = 25;
 
+      let pendingQueue = [];
+      let oversizedSkipped = [];
+      let selectionGen = 0;
+      let activeLoad = null;
+
       function say(text) {
         status.textContent = text;
       }
 
-      async function send(batch, skipped) {
+      async function loadSelectedFiles() {
+        if (activeLoad) return activeLoad;
+        const gen = selectionGen;
+        const load = (async () => {
+          const nextQueue = [];
+          const nextSkipped = [];
+          for (const f of Array.from(input.files ?? [])) {
+            if (gen !== selectionGen) return;
+            if (f.size > MAX_BYTES) {
+              nextSkipped.push(f.name);
+              continue;
+            }
+            const content = await f.text();
+            if (gen !== selectionGen) return;
+            nextQueue.push({ filename: f.name, content });
+          }
+          if (gen === selectionGen) {
+            pendingQueue = nextQueue;
+            oversizedSkipped = nextSkipped;
+          }
+        })();
+        activeLoad = load;
+        try {
+          await load;
+        } finally {
+          if (activeLoad === load) activeLoad = null;
+        }
+      }
+
+      input.addEventListener('change', async () => {
+        selectionGen += 1;
+        pendingQueue = [];
+        oversizedSkipped = [];
+        activeLoad = null;
+        const gen = selectionGen;
+        await loadSelectedFiles();
+        if (gen !== selectionGen) return;
+        if (oversizedSkipped.length > 0 && pendingQueue.length === 0) {
+          say(`${oversizedSkipped[0]} is larger than 512KB and was skipped.`);
+        } else if (pendingQueue.length > MAX_BATCH) {
+          say(`${pendingQueue.length} files queued. Clicking Import sends the first ${MAX_BATCH} and keeps the rest ready.`);
+        } else if (pendingQueue.length > 0) {
+          say(`${pendingQueue.length} file${pendingQueue.length === 1 ? '' : 's'} ready.`);
+        }
+      });
+
+      async function sendBatch() {
+        if (activeLoad) {
+          await activeLoad;
+        } else if (pendingQueue.length === 0 && (input.files?.length ?? 0) > 0) {
+          await loadSelectedFiles();
+        }
+        const batchGen = selectionGen;
+        const batch = pendingQueue.slice(0, MAX_BATCH);
+        const batchCount = batch.length;
+        const pasted = paste?.value.trim() ?? '';
+        const hadPasted = batchCount < MAX_BATCH && Boolean(pasted);
+        if (hadPasted) batch.push({ filename: 'pasted-post.md', content: pasted });
+
         if (batch.length === 0) {
-          say('Choose a file, or paste a post, first.');
+          say(
+            oversizedSkipped.length > 0
+              ? `${oversizedSkipped[0]} is larger than 512KB and was skipped.`
+              : 'Choose a file, or paste a post, first.',
+          );
           return;
         }
         go.disabled = true;
@@ -391,11 +545,20 @@ const claimPath = activeToken ? `/claim/${activeToken}` : null;
             render([{ filename: 'request', imported: false, reason: body.error ?? 'Import failed.' }], 0, 0);
             return;
           }
-          say(`Imported ${body.imported} of ${body.batch}.`);
+          if (batchGen === selectionGen) {
+            pendingQueue.splice(0, batchCount);
+            if (pendingQueue.length === 0) input.value = '';
+          }
+          if (hadPasted && paste && paste.value.trim() === pasted) paste.value = '';
           render(body.results, body.imported, body.failed);
-          if (body.imported > 0) input.value = '';
-          if (skipped > 0) {
-            say(`Imported ${body.imported} of ${body.batch} files, and skipped ${skipped} — the server takes 25 at a time. Import the rest next.`);
+          if (batchGen === selectionGen && pendingQueue.length > 0) {
+            const previewNames = pendingQueue.slice(0, 3).map((f) => f.filename).join(', ');
+            const suffix = pendingQueue.length > 3 ? `, +${pendingQueue.length - 3} more` : '';
+            say(
+              `Imported ${body.imported} of ${body.batch} files. ${pendingQueue.length} remaining for the next batch (${previewNames}${suffix}). Click Import again to continue.`,
+            );
+          } else {
+            say(`Imported ${body.imported} of ${body.batch}.`);
           }
         } catch {
           say('The import could not be sent. Check your connection and try again.');
@@ -422,7 +585,7 @@ const claimPath = activeToken ? `/claim/${activeToken}` : null;
           meta.className = 'meta mt-0.5';
           if (r.imported) {
             const bits = [r.url];
-            if (r.publishedAt) {
+            if (r.publishedAt && !r.draft) {
               bits.push(`original date kept: ${new Date(r.publishedAt).toISOString().slice(0, 10)}`);
             }
             if (r.draft) bits.push('saved as a draft');
@@ -462,17 +625,7 @@ const claimPath = activeToken ? `/claim/${activeToken}` : null;
       }
 
       go.addEventListener('click', async () => {
-        const files = [];
-        for (const f of Array.from(input.files ?? [])) {
-          if (f.size > MAX_BYTES) {
-            say(`${f.name} is larger than 512KB and was skipped.`);
-            continue;
-          }
-          files.push({ filename: f.name, content: await f.text() });
-        }
-        const pasted = paste?.value.trim();
-        if (pasted) files.push({ filename: 'pasted-post.md', content: pasted });
-        await send(files.slice(0, MAX_BATCH), Math.max(0, files.length - MAX_BATCH));
+        await sendBatch();
       });
     })();
   </script>

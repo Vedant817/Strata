@@ -1,5 +1,6 @@
 ---
 import Base from '../layouts/Base.astro';
+import WorkspaceNav from '../components/WorkspaceNav.astro';
 import StatusBadge from '../components/StatusBadge.astro';
 import { resolvePrefs, ANON_COOKIE } from '../lib/prefs';
 import { getIdentity } from '../lib/repo/auth';
@@ -133,7 +134,9 @@ const SOURCES = ['scratchpad', 'clip', 'share', 'voice', 'screenshot'] as const;
   description="Capture fragments, graduate them to posts, and see which writing needs attention."
   noindex
   prefs={prefs}
+  identity={identity}
 >
+  <WorkspaceNav group="write" current="studio" signedIn={Boolean(identity.userId)} handle={identity.handle} />
   <header class="shell border-b border-rule py-12">
     <div class="max-w-2xl">
       <p class="meta">Writer studio</p>
@@ -149,10 +152,38 @@ const SOURCES = ['scratchpad', 'clip', 'share', 'voice', 'screenshot'] as const;
         </p>
       )}
       {identity.userId && (
-        <p class="mt-4 text-[1.0625rem] leading-relaxed text-ink-2">
-          Writing as <strong class="font-medium">@{identity.handle}</strong>. Capture first,
-          publish when it earns it.
-        </p>
+        <>
+          <p class="mt-4 text-[1.0625rem] leading-relaxed text-ink-2">
+            Writing as <strong class="font-medium">@{identity.handle}</strong>. Capture first,
+            publish when it earns it.
+          </p>
+          <div class="mt-5 flex flex-wrap items-center gap-3">
+            <form method="post" action="/api/studio" class="contents">
+              <input type="hidden" name="action" value="new-draft" />
+              <button
+                type="submit"
+                class="border border-ink bg-ink px-3 py-1.5 text-[0.875rem] text-paper transition-colors hover:border-accent hover:bg-accent"
+              >
+                New blank draft →
+              </button>
+            </form>
+            <a href="/capture" class="border border-rule px-3 py-1.5 text-[0.875rem] text-ink-2 no-underline hover:border-ink hover:text-ink">
+              Quick capture
+            </a>
+            <a href="/write#import" class="border border-rule px-3 py-1.5 text-[0.875rem] text-ink-2 no-underline hover:border-ink hover:text-ink">
+              Import archive
+            </a>
+          </div>
+          <nav aria-label="Studio sections" class="mt-5 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-rule pt-3">
+            <a href="#loom-heading" class="meta no-underline text-ink-3 hover:text-ink">First loom</a>
+            <a href="#capture-heading" class="meta no-underline text-ink-3 hover:text-ink">Capture inbox ({captures.length + seeds.length})</a>
+            <a href="#attention-heading" class="meta no-underline text-ink-3 hover:text-ink">Needs attention ({health.length})</a>
+            <a href="#voice-heading" class="meta no-underline text-ink-3 hover:text-ink">Voice</a>
+            {flagged.length > 0 && (
+              <a href="#flagged-heading" class="meta no-underline text-ochre hover:text-ink">Flagged ({flagged.length})</a>
+            )}
+          </nav>
+        </>
       )}
     </div>
   </header>
@@ -438,16 +469,32 @@ const SOURCES = ['scratchpad', 'clip', 'share', 'voice', 'screenshot'] as const;
                         ? 'reviewed today'
                         : `reviewed ${post.staleDays}d ago`}
                   </p>
-                  {post.staleDays !== null && (
-                    <p class="mt-1.5">
-                      <a
-                        href={`/studio/readers/${post.slug}`}
-                        class="meta no-underline text-ink-3 hover:text-ink"
-                      >
-                        where readers get to →
-                      </a>
-                    </p>
-                  )}
+                  <p class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+                    <a
+                      href={`/studio/edit/${post.slug}`}
+                      class="meta text-ink no-underline hover:text-accent"
+                    >
+                      Edit draft →
+                    </a>
+                    <a
+                      href={`/w/${post.slug}`}
+                      class="meta text-ink-3 no-underline hover:text-ink"
+                    >
+                      Read
+                    </a>
+                    <a
+                      href={`/studio/loom?post=${encodeURIComponent(post.slug)}`}
+                      class="meta text-ink-3 no-underline hover:text-ink"
+                    >
+                      First loom
+                    </a>
+                    <a
+                      href={`/studio/readers/${post.slug}`}
+                      class="meta text-ink-3 no-underline hover:text-ink"
+                    >
+                      Where readers get to →
+                    </a>
+                  </p>
                   {autopsyByPost.get(post.id) && (
                     <p class="mt-2 text-[0.875rem] leading-relaxed text-ink-2">
                       {autopsyByPost.get(post.id)!.findings[0]!.detail}{' '}
