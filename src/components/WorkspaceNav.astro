@@ -1,0 +1,70 @@
+---
+interface Props {
+  group: 'write' | 'read';
+  current: 'studio' | 'capture' | 'loom' | 'synthesis' | 'write' | 'reader' | 'week' | 'notifications' | 'settings';
+  signedIn?: boolean;
+  handle?: string | null;
+}
+
+const { group, current, signedIn = false, handle = null } = Astro.props;
+
+const writeItems = [
+  { key: 'studio', href: '/studio', label: 'Studio' },
+  { key: 'capture', href: '/capture', label: 'Capture' },
+  { key: 'loom', href: '/studio/loom', label: 'First loom' },
+  { key: 'synthesis', href: '/studio/synthesis', label: 'Synthesis' },
+  { key: 'write', href: '/write', label: signedIn ? 'Guide & import' : 'Claim handle & import' },
+] as const;
+
+const readItems = [
+  { key: 'reader', href: '/reader', label: 'Your reading' },
+  { key: 'week', href: '/week', label: 'Your week' },
+  { key: 'notifications', href: '/notifications', label: 'Inbox' },
+  { key: 'settings', href: '/settings', label: 'Settings' },
+] as const;
+
+const items = group === 'write' ? writeItems : readItems;
+---
+
+<nav aria-label={group === 'write' ? 'Writing workspace' : 'Reading workspace'} class="border-b border-rule bg-surface">
+  <div class="shell flex flex-wrap items-center gap-x-5 gap-y-2 py-2.5">
+    {
+      items.map((item) => (
+        <a
+          href={item.href}
+          class:list={[
+            'meta inline-block py-1.5 no-underline transition-colors hover:text-ink',
+            current === item.key ? 'text-ink' : 'text-ink-3',
+          ]}
+          aria-current={current === item.key ? 'page' : undefined}
+        >
+          {item.label}
+        </a>
+      ))
+    }
+    <span class="ml-auto flex items-center gap-x-4">
+      {
+        signedIn && handle && (
+          <a href={`/a/${handle}`} class="meta inline-block py-1.5 no-underline text-ink-3 hover:text-ink">
+            @{handle}
+          </a>
+        )
+      }
+      {
+        group === 'write' ? (
+          <a href="/settings" class="meta inline-block py-1.5 no-underline text-ink-3 hover:text-ink">
+            Settings →
+          </a>
+        ) : signedIn ? (
+          <a href="/studio" class="meta inline-block py-1.5 no-underline text-ink-3 hover:text-ink">
+            Studio →
+          </a>
+        ) : (
+          <a href="/write#handle" class="meta inline-block py-1.5 no-underline text-ink-3 hover:text-ink">
+            Claim handle →
+          </a>
+        )
+      }
+    </span>
+  </div>
+</nav>

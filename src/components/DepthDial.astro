@@ -83,6 +83,27 @@ const active = available.find((o) => o.value === initial) ?? available[0]!;
   // Keep the server-rendered article in sync without re-rendering it.
   const dial = document.querySelector('[data-depth-dial]');
   if (dial) {
+    // Coalesce per-control writes so rapid clicks never land out of order.
+    let inFlight = false;
+    let queuedDepth: string | null = null;
+    const flushDepth = () => {
+      if (inFlight || !queuedDepth) return;
+      const depth = queuedDepth;
+      queuedDepth = null;
+      inFlight = true;
+      void fetch('/api/prefs', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ depth }),
+        keepalive: true,
+      })
+        .catch(() => {})
+        .finally(() => {
+          inFlight = false;
+          if (queuedDepth) flushDepth();
+        });
+    };
+
     dial.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-depth]');
       if (!btn) return;
@@ -108,12 +129,8 @@ const active = available.find((o) => o.value === initial) ?? available[0]!;
       if (hint && btn.dataset.hint) hint.textContent = btn.dataset.hint;
       // The cookie above is what the server reads on the next request; the
       // account write is what a *different* device inherits at sign-in.
-      void fetch('/api/prefs', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ depth: value }),
-        keepalive: true,
-      }).catch(() => {});
+      queuedDepth = value;
+      flushDepth();
     });
   }
 </script>

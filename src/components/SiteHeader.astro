@@ -1,23 +1,26 @@
 ---
 import { THEME_COOKIE, DENSITY_COOKIE } from '../lib/prefs';
 
+interface Props {
+  signedIn?: boolean;
+  handle?: string | null;
+}
+
+const { signedIn = false, handle = null } = Astro.props;
+
 const path = Astro.url.pathname;
 const links = [
   { href: '/writing', label: 'Writing' },
   { href: '/topics', label: 'Topics' },
   { href: '/constellations', label: 'Constellations' },
   { href: '/lists', label: 'Lists' },
-  { href: '/search', label: 'Search' },
   { href: '/about', label: 'About' },
-  // Last: the only conversion action on the site. A reader who wants to write
-  // should never have to scroll to the footer to find out how.
+  ...(signedIn ? [{ href: '/studio', label: 'Studio' }] : []),
+  // Last: the conversion/authoring door stays visible everywhere.
   { href: '/write', label: 'Write' },
 ];
 const isActive = (href: string) => path === href || path.startsWith(href + '/');
-/* Search is rendered separately below (it carries the palette trigger), so it
-   is excluded from the plain loop. Done here in frontmatter, where it is just
-   TypeScript, rather than in the template expression. */
-const navLinks = links.filter((l) => l.href !== '/search');
+const navLinks = links;
 ---
 
 <header data-chrome="true" class="border-b border-rule bg-paper z-40 md:sticky md:top-0">
@@ -33,14 +36,14 @@ const navLinks = links.filter((l) => l.href !== '/search');
         </span>
       </a>
 
-      {/* Inline from md up; its own scrollable row below that. No hamburger —
+      {/* Inline from lg up; its own scrollable row below that. No hamburger —
           a disclosure menu would hide the publication's whole shape behind a
-          modal, and every item here is one tap away in the footer anyway. */}
+          modal, and keeps tablet widths (768px) from crowding utility controls. */}
       <nav
         aria-label="Primary"
-        class="nav-scroll order-3 -mx-5 mt-3 w-[calc(100%+2.5rem)] overflow-x-auto border-t border-rule px-5 pt-1 md:order-none md:mx-0 md:mt-0 md:w-auto md:flex-1 md:overflow-visible md:border-t-0 md:px-0 md:pt-0"
+        class="nav-scroll order-3 -mx-5 mt-3 w-[calc(100%+2.5rem)] overflow-x-auto border-t border-rule px-5 pt-1 lg:order-none lg:mx-0 lg:mt-0 lg:w-auto lg:flex-1 lg:overflow-visible lg:border-t-0 lg:px-0 lg:pt-0"
       >
-        <ul class="flex items-center gap-5 whitespace-nowrap md:gap-6">
+        <ul class="flex items-center gap-5 whitespace-nowrap lg:gap-5">
           {
             navLinks.map((l) => (
               <li>
@@ -80,7 +83,16 @@ const navLinks = links.filter((l) => l.href !== '/search');
         </ul>
       </nav>
 
-      <div class="ml-auto flex shrink-0 items-center gap-1 border-l border-rule pl-3">
+      <div class="ml-auto flex shrink-0 items-center gap-2 border-l border-rule pl-3">
+        <a
+          href="/reader"
+          class:list={[
+            'meta inline-block py-1.5 no-underline transition-colors hover:text-ink',
+            isActive('/reader') ? 'text-ink' : 'text-ink-3',
+          ]}
+        >
+          Reading
+        </a>
         {/* No unread badge here on purpose. This header renders on every page,
             and a badge means a COUNT query on every page load to serve a number
             that is almost always zero. The count lives on /reader and
@@ -88,11 +100,20 @@ const navLinks = links.filter((l) => l.href !== '/search');
         <a
           href="/notifications"
           class:list={[
-            'meta py-1.5 no-underline transition-colors hover:text-ink',
+            'meta inline-block py-1.5 no-underline transition-colors hover:text-ink',
             isActive('/notifications') ? 'text-ink' : 'text-ink-3',
           ]}
         >
           Inbox
+        </a>
+        <a
+          href="/settings"
+          class:list={[
+            'meta inline-block py-1.5 no-underline transition-colors hover:text-ink',
+            isActive('/settings') ? 'text-ink' : 'text-ink-3',
+          ]}
+        >
+          Settings
         </a>
         <button
           type="button"
@@ -176,7 +197,7 @@ const navLinks = links.filter((l) => l.href !== '/search');
   </div>
 </div>
 
-<script is:inline>
+<script is:inline define:vars={{ signedIn, handle }}>
   (() => {
     /* Instant palette: one fetch of a compact index, then every keystroke
        filters in memory. No per-keystroke request, no debounce, no spinner —
@@ -195,9 +216,21 @@ const navLinks = links.filter((l) => l.href !== '/search');
       { label: 'Go to Topics', hint: 'browse', href: '/topics', keys: 'topics browse subjects' },
       { label: 'Go to Constellations', hint: 'graph', href: '/constellations', keys: 'constellations graph links' },
       { label: 'Go to Lists', hint: 'curated', href: '/lists', keys: 'lists reading curated collections' },
-      { label: 'Go to About', hint: 'what is this', href: '/about', keys: 'about what is this strata' },
-      { label: 'Reading settings', hint: 'depth density', href: '/settings', keys: 'settings depth density preferences theme' },
-      { label: 'Write here', hint: 'studio', href: '/write', keys: 'write studio new draft' },
+      { label: 'Go to About', hint: 'what is this', href: '/about', keys: 'about what is this strata thesis' },
+      { label: 'Your reading', hint: 'saved & history', href: '/reader', keys: 'reader history saved following' },
+      { label: 'Your week', hint: 'digest', href: '/week', keys: 'week digest updates' },
+      { label: 'Your inbox', hint: 'notifications', href: '/notifications', keys: 'inbox notifications replies mentions' },
+      { label: 'Writer Studio', hint: 'drafts & inbox', href: '/studio', keys: 'studio drafts captures voice attention' },
+      { label: 'Quick Capture', hint: 'fragment', href: '/capture', keys: 'capture dictate note phone' },
+      { label: 'First Loom', hint: 'revision loop', href: '/studio/loom', keys: 'loom revise diff walkthrough' },
+      { label: 'Canon Synthesis', hint: 'exports', href: '/studio/synthesis', keys: 'synthesis export gaps digest' },
+      { label: 'Reading settings', hint: 'depth density passkeys', href: '/settings', keys: 'settings depth density preferences theme passkey keys' },
+      { label: 'Write here & Import', hint: 'account & archive', href: '/write', keys: 'write claim handle import markdown substack wordpress' },
+      { label: 'Thesis metrics', hint: 'falsifiability', href: '/thesis', keys: 'thesis metrics numbers' },
+      { label: 'Privacy', hint: 'what we hold', href: '/privacy', keys: 'privacy forget data' },
+      ...(signedIn && handle
+        ? [{ label: `Your author page (@${handle})`, hint: 'profile', href: `/a/${handle}`, keys: `author profile ${handle}` }]
+        : []),
     ];
 
     let posts = null; // [{slug,title,dek,topic,minutes}]
@@ -397,6 +430,36 @@ const navLinks = links.filter((l) => l.href !== '/search');
     const YEAR = 60 * 60 * 24 * 365;
     const root = document.documentElement;
 
+    // Coalesce per-control writes so rapid toggles never let an earlier response
+    // write a stale cookie over the latest choice.
+    const queuePref = (key) => {
+      let inFlight = false;
+      let latest = null;
+      const flush = () => {
+        if (inFlight || latest === null) return;
+        const val = latest;
+        latest = null;
+        inFlight = true;
+        void fetch('/api/prefs', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ [key]: val }),
+          keepalive: true,
+        })
+          .catch(() => {})
+          .finally(() => {
+            inFlight = false;
+            if (latest !== null) flush();
+          });
+      };
+      return (val) => {
+        latest = val;
+        flush();
+      };
+    };
+    const syncTheme = queuePref('theme');
+    const syncDensity = queuePref('density');
+
     document.querySelector('[data-theme-toggle]')?.addEventListener('click', () => {
       const next = root.dataset.theme === 'ink' ? 'paper' : 'ink';
       root.dataset.theme = next;
@@ -407,12 +470,7 @@ const navLinks = links.filter((l) => l.href !== '/search');
          for this device. The account write is fire-and-forget: it exists so the
          choice also reaches the reader's next browser at sign-in, and a slow or
          failed write must never delay the click that already repainted. */
-      void fetch('/api/prefs', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ theme: next }),
-        keepalive: true,
-      }).catch(() => {});
+      syncTheme(next);
     });
 
     const LABELS = { comfortable: 'aA', compact: 'A', roomy: 'aa' };
@@ -429,12 +487,7 @@ const navLinks = links.filter((l) => l.href !== '/search');
       root.dataset.density = next;
       document.cookie = `${densityCookie}=${next};path=/;max-age=${YEAR};samesite=lax`;
       paintDensity();
-      void fetch('/api/prefs', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ density: next }),
-        keepalive: true,
-      }).catch(() => {});
+      syncDensity(next);
     });
   })();
 </script>

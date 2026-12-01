@@ -1,8 +1,9 @@
 ---
 import Base from '../layouts/Base.astro';
+import WorkspaceNav from '../components/WorkspaceNav.astro';
 import { getIdentity } from '../lib/repo/auth';
 import { ANON_COOKIE } from '../lib/prefs';
-import { listInbox, markAllRead, listMutes, setMuted } from '../lib/repo/notifications';
+import { listInbox, markAllRead, listMutes } from '../lib/repo/notifications';
 import { NOTIFICATION_KINDS, type NotificationKind } from '../lib/db/schema';
 
 const identity = await getIdentity(Astro.cookies);
@@ -33,7 +34,8 @@ function when(ms: number) {
 }
 ---
 
-<Base title="Your inbox" description="Replies, mentions and accepted corrections." noindex>
+<Base title="Your inbox" description="Replies, mentions and accepted corrections." noindex identity={identity}>
+  <WorkspaceNav group="read" current="notifications" signedIn={Boolean(identity.userId)} handle={identity.handle} />
   <section class="shell max-w-2xl py-12">
     <p class="meta">Reading loop</p>
     <h1 class="mt-3 text-3xl">Your inbox</h1>

@@ -1,5 +1,6 @@
 ---
 import { resolvePrefs, THEME_COOKIE, DENSITY_COOKIE, ensureAnonId, type ReaderPrefs } from '../lib/prefs';
+import { getIdentity, type Identity } from '../lib/repo/auth';
 import { safeJsonLd } from '../lib/jsonld';
 import { visibleText } from '../lib/visible-text';
 import SiteHeader from '../components/SiteHeader.astro';
@@ -13,6 +14,7 @@ interface Props {
   ogType?: string;
   noindex?: boolean;
   prefs?: ReaderPrefs;
+  identity?: Identity;
   /** Extra JSON-LD graph nodes, serialised by the caller. */
   jsonLd?: unknown[];
   /** Absolute or root-relative URL of the share image. When set, the card
@@ -34,6 +36,7 @@ const {
 } = Astro.props;
 
 const anonId = ensureAnonId(Astro.cookies);
+const resolvedIdentity = Astro.props.identity ?? (await getIdentity(Astro.cookies));
 
 const prefs = Astro.props.prefs ?? resolvePrefs(Astro.cookies as never, anonId);
 const site = Astro.site ?? new URL('http://localhost:4321');
@@ -153,7 +156,7 @@ import plexSerifRegularUrl from '@fontsource/ibm-plex-serif/files/ibm-plex-serif
       Skip to content
     </a>
 
-    <SiteHeader />
+    <SiteHeader signedIn={Boolean(resolvedIdentity.userId)} handle={resolvedIdentity.handle} />
 
     <main id="main" tabindex="-1">
       <slot />

@@ -1,5 +1,6 @@
 ---
 import Base from '../layouts/Base.astro';
+import WorkspaceNav from '../components/WorkspaceNav.astro';
 import { resolvePrefs, ANON_COOKIE } from '../lib/prefs';
 import { getIdentity } from '../lib/repo/auth';
 import { getReaderMemory } from '../lib/repo/reader';
@@ -32,7 +33,9 @@ const nextReads =
   description="What you have read, what moved since, and what you argued with in the margins."
   noindex
   prefs={prefs}
+  identity={identity}
 >
+  <WorkspaceNav group="read" current="reader" signedIn={Boolean(identity.userId)} handle={identity.handle} />
   <header class="shell border-b border-rule py-12">
     <div class="max-w-2xl">
       <p class="meta">Reader memory</p>
