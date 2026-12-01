@@ -48,7 +48,10 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
   <button type="button" class="affordance" data-marginalia-highlight aria-label="Highlight this for yourself">Highlight</button>
   <button type="button" class="affordance" data-marginalia-close aria-label="Close" title="Close">✕</button>
 </div>
-<p class="fixed bottom-3 left-3 right-3 z-50 hidden border border-danger bg-surface px-3 py-2 text-[0.8125rem] text-danger" data-highlight-error role="alert"></p>
+<p class="fixed bottom-3 left-3 right-3 z-50 flex items-center justify-between gap-3 border border-danger bg-surface px-3 py-2 text-[0.8125rem] text-danger hidden" data-highlight-error role="alert">
+  <span data-highlight-error-text></span>
+  <button type="button" class="meta shrink-0 px-1 text-ink-3 hover:text-ink" data-highlight-error-close aria-label="Close">✕</button>
+</p>
 
 <style>
   /* The unlayered global toolbar rule overrides Tailwind's hidden utility. */
@@ -115,8 +118,13 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
     let scrollAtSelection = window.scrollY;
     let pushedComposerState = false;
     let highlightPending = false;
+    let reloadAfterComposer = false;
     let composerReturnTarget = null;
     const highlightError = document.querySelector('[data-highlight-error]');
+    const highlightErrorText = document.querySelector('[data-highlight-error-text]');
+    highlightError?.querySelector('[data-highlight-error-close]')?.addEventListener('click', () => {
+      highlightError.classList.add('hidden');
+    });
 
     /**
      * Dismiss the affordance and any open composer.
@@ -133,7 +141,10 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
       selection = null;
       highlightError?.classList.add('hidden');
       affordance.classList.add('hidden');
+      let shouldReload = false;
       if (composer) {
+        shouldReload = reloadAfterComposer && popHistory;
+        reloadAfterComposer = false;
         composer.remove();
         composer = null;
         if (composerReturnTarget?.isConnected) {
@@ -144,10 +155,15 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
         if (pushedComposerState) {
           pushedComposerState = false;
           if (popHistory && history.state?.strataComposer) {
+            if (shouldReload) {
+              window.addEventListener('popstate', () => window.location.reload(), { once: true });
+              shouldReload = false;
+            }
             history.back();
           }
         }
       }
+      if (shouldReload) window.location.reload();
       try {
         const sel = window.getSelection();
         if (sel && !sel.isCollapsed) sel.removeAllRanges();
@@ -224,6 +240,7 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
     function onDown(e) {
       const t = e.target;
       if (composer && composer.contains(t)) return;
+      if (t instanceof Element && highlightError?.contains(t)) return;
       if (t instanceof Element && (t.closest('.affordance') || t.closest('.affordance-group'))) return;
       if (t instanceof Element && t.closest('[data-note-anchor]')) return;
       // Following a link must not queue a history traversal against it.
@@ -252,6 +269,13 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
         clear();
       }
     });
+    window.addEventListener('pageshow', (e) => {
+      if (e.persisted) {
+        pushedComposerState = false;
+        reloadAfterComposer = false;
+        clear({ popHistory: false });
+      }
+    });
 
     /* --- highlight --------------------------------------------------------- */
     async function highlightSelection() {
@@ -274,11 +298,16 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
         // Re-render persisted state for either highlighted=true or false. This
         // also updates the removal forms and preserves inline formatting when
         // a quote crosses DOM nodes; guessing from the old range can invert it.
-        window.location.reload();
+        if (composer) {
+          reloadAfterComposer = true;
+        } else {
+          window.location.reload();
+        }
       } catch (error) {
-        highlightError.textContent = error instanceof TypeError
+        const msg = error instanceof TypeError
           ? 'Could not confirm that highlight. Check your connection, reload the article and try again.'
           : error instanceof Error ? error.message : 'Could not save that highlight. Reload the article and try again.';
+        if (highlightErrorText) highlightErrorText.textContent = msg;
         highlightError.classList.remove('hidden');
       } finally {
         highlightPending = false;
@@ -317,9 +346,6 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
                 <input type="checkbox" class="h-3.5 w-3.5 accent-[var(--accent)]" data-private> Only I can see this
               </label>
             </div>
-            {/* One obvious dismiss control: the ✕ above. A "Back" button here
-                read as "return to the selection" but destroyed the draft, and
-                the browser Back button already closes the composer. */}
             <button type="submit" class="shrink-0 border border-ink bg-ink px-3 py-1.5 text-[0.875rem] text-paper transition-colors hover:border-accent hover:bg-accent disabled:cursor-not-allowed disabled:border-rule disabled:bg-transparent disabled:text-ink-3">Post note</button>
           </div>
         </form>`;
@@ -330,6 +356,10 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
       composerReturnTarget = document.querySelector(`[data-block-id="${CSS.escape(sel.blockId)}"]`);
       selection = null;
       affordance.classList.add('hidden');
+      try {
+        const currentSel = window.getSelection();
+        if (currentSel && !currentSel.isCollapsed) currentSel.removeAllRanges();
+      } catch {}
       retireHint(true);
       pushedComposerState = true;
       try {
@@ -423,6 +453,11 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
         }
       });
     }
+
+    // Keep mousedown on toolbar buttons from collapsing text selection before click fires.
+    affordance.addEventListener('mousedown', (e) => {
+      if (e.target instanceof Element && e.target.closest('button')) e.preventDefault();
+    });
 
     // Wire the affordance buttons. The note button hands its captured selection
     // to the composer; the highlight button consumes it in place.

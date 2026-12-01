@@ -22,7 +22,7 @@ export interface Token {
 }
 
 const INLINE_PATTERN =
-  /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*)|(==[^=\n]+==)|(\[[^\]\n]+\]\([^)\s]+\))/g;
+  /(`[^`\n]+`)|(\[[^\]\n]+\]\([^)\s]+\))|(\*\*[^*\n]+\*\*)|((?:^|(?<=[^*\w]))\*[^*\n]+\*(?!\*))|(==[^=\n]+==)/g;
 
 /** Split source into atomic markup tokens and word/whitespace tokens. */
 export function tokenizeInline(src: string): Token[] {

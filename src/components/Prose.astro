@@ -130,7 +130,17 @@ const segHtml = (segments: Array<{ type: string; html?: string; text: string }>)
           }
         }
         if (first && first.resolved.status !== 'lost' && first.anchor.quote) {
-          const noteRange = findQuoteRange(source, first.anchor.quote, block.type === 'primer' ? 0 : first.resolved.start);
+          const calloutPrefix =
+            block.type === 'callout' && block.title
+              ? block.title.replace(/\s+/g, ' ').trim().length + 3
+              : 0;
+          const noteHint =
+            block.type === 'primer'
+              ? 0
+              : calloutPrefix > 0
+                ? Math.max(0, first.resolved.start - calloutPrefix)
+                : first.resolved.start;
+          const noteRange = findQuoteRange(source, first.anchor.quote, noteHint);
           if (noteRange) ranges.push({
             ...noteRange,
             className: first.isMine ? 'hl-anchor hl-mine' : 'hl-anchor',

@@ -115,7 +115,8 @@ export async function applyNoteAction(
   if (!anonId) return { ok: false, message: 'No reader session on this browser.' };
   const noteId = input.action === 'reply' ? input.parentId : input.noteId;
   const target = await getAnnotation(noteId);
-  if (target?.postId) {
+  const ownerScoped = input.action === 'edit' || input.action === 'remove';
+  if (target?.postId && !ownerScoped) {
     const post = await getPostById(target.postId);
     if (!post || !canReadPost(post, identity.userId)) return { ok: false, message: 'That note is not available.' };
     if ((post.visibility === 'private' || post.publishedAt === null) && ['react', 'reply', 'accept', 'report'].includes(input.action)) {

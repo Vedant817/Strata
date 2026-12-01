@@ -105,6 +105,7 @@ function sentences(text: string): string[] {
 async function locateBlock(
   postId: string,
   quote: string,
+  blockTextById: ReadonlyMap<string, string>,
 ): Promise<{ blockId: string; passage: string } | null> {
   const database = await readyDb();
   // The first few content words are enough to identify a sentence in one post,
@@ -135,7 +136,7 @@ async function locateBlock(
   let best = rows[0]!;
   let bestScore = -1;
   for (const row of rows) {
-    const text = blockPlainText(row.block_id);
+    const text = blockTextById.get(row.block_id) ?? '';
     const score = needle && text.toLowerCase().includes(needle.slice(0, 40)) ? 1 : 0;
     if (score > bestScore) {
       best = row;
@@ -143,14 +144,6 @@ async function locateBlock(
     }
   }
   return { blockId: best.block_id, passage: best.passage };
-}
-
-/* A tiny memo of block text, so `locateBlock` does not re-read every candidate
-   from the database. Filled per run by `stressTest`. */
-let blockCache: Map<string, string> | null = null;
-
-function blockPlainText(blockId: string): string {
-  return blockCache?.get(blockId) ?? '';
 }
 
 /**
@@ -205,7 +198,7 @@ export async function stressTest(
       AND version_id = (select current_version_id from posts where id = ${postId})
     ORDER BY ordinal
   `);
-  blockCache = new Map(blocks.map((b) => [b.block_id, b.text ?? '']));
+  const blockTextById = new Map(blocks.map((b) => [b.block_id, b.text ?? '']));
 
   /* Candidates, in document order, so the output reads as a walk through the
      article rather than a ranking. De-duplicated by normalised text: a repeated
@@ -232,7 +225,6 @@ export async function stressTest(
       error:
         'No sentence in this post makes a claim specific enough to argue with — no numbers, absolutes or prescriptions. That is worth knowing on its own.',
     };
-    blockCache = null;
     return result;
   }
 
@@ -241,7 +233,7 @@ export async function stressTest(
 
   for (const candidate of candidates) {
     if (claims.length >= maxClaims) break;
-    const located = await locateBlock(postId, candidate.quote);
+    const located = await locateBlock(postId, candidate.quote, blockTextById);
     const citation = located?.passage ?? candidate.quote;
 
     /* One call per claim, and it may decline. Asking the chain once per claim
@@ -287,8 +279,6 @@ export async function stressTest(
       note: 'abstained',
     });
   }
-
-  blockCache = null;
 
   const result: StressResult = {
     claims,

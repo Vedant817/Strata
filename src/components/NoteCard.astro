@@ -211,7 +211,7 @@ const totalReactions = reactions.useful + reactions.insightful + reactions.sourc
       <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
         {canReply && (
           <details class="note-disclosure">
-            <summary class="meta cursor-pointer text-ink-3 hover:text-ink">Reply</summary>
+            <summary class="meta cursor-pointer py-1 text-ink-3 hover:text-ink">Reply</summary>
             <form method="post" action="/api/notes" class="mt-2">
               <input type="hidden" name="action" value="reply" />
               <input type="hidden" name="parentId" value={id} />
@@ -240,7 +240,7 @@ const totalReactions = reactions.useful + reactions.insightful + reactions.sourc
 
         {canEdit && (
           <details class="note-disclosure">
-            <summary class="meta cursor-pointer text-ink-3 hover:text-ink">Edit</summary>
+            <summary class="meta cursor-pointer py-1 text-ink-3 hover:text-ink">Edit</summary>
             <form method="post" action="/api/notes" class="mt-2">
               <input type="hidden" name="action" value="edit" />
               <input type="hidden" name="noteId" value={id} />
@@ -275,7 +275,7 @@ const totalReactions = reactions.useful + reactions.insightful + reactions.sourc
             <input type="hidden" name="returnTo" value={back} />
             <button
               type="submit"
-              class="meta text-ink-3 hover:text-danger"
+              class="meta py-1 text-ink-3 hover:text-danger"
               onclick="return confirm('Delete this note? Replies to it stay, but the note itself goes.')"
             >
               Delete
@@ -283,34 +283,6 @@ const totalReactions = reactions.useful + reactions.insightful + reactions.sourc
           </form>
         )}
 
-        {!isMine && (
-          <details class="note-disclosure">
-            <summary class="meta cursor-pointer text-ink-3 hover:text-ink">Report</summary>
-            <form method="post" action="/api/notes" class="mt-2 flex flex-wrap items-center gap-2">
-              <input type="hidden" name="action" value="report" />
-              <input type="hidden" name="noteId" value={id} />
-              <input type="hidden" name="returnTo" value={back} />
-              <label class="sr-only" for={`report-${id}`}>
-                Why does this note not belong here?
-              </label>
-              <input
-                id={`report-${id}`}
-                name="reason"
-                required
-                minlength={3}
-                maxlength={500}
-                placeholder="Spam, abuse, off-topic…"
-                class="min-w-0 flex-1 border border-rule bg-paper px-2 py-1 text-[0.8125rem] focus:border-accent focus:outline-none"
-              />
-              <button
-                type="submit"
-                class="border border-rule px-2 py-1 text-[0.8125rem] text-ink-3 transition-colors hover:border-danger hover:text-danger"
-              >
-                Flag for the author
-              </button>
-            </form>
-          </details>
-        )}
       </div>
     )
   }
@@ -322,7 +294,7 @@ const totalReactions = reactions.useful + reactions.insightful + reactions.sourc
     !isMine && !isPrivate && (
       <div class="mt-2">
         <details class="note-disclosure">
-          <summary class="meta cursor-pointer text-ink-3 hover:text-ink">Report</summary>
+          <summary class="meta cursor-pointer py-1 text-ink-3 hover:text-ink">Report</summary>
           <form method="post" action="/api/notes" class="mt-2 flex flex-wrap items-center gap-2">
             <input type="hidden" name="action" value="report" />
             <input type="hidden" name="noteId" value={id} />
