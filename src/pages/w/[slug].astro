@@ -1297,15 +1297,15 @@ const jsonLd = [
         <nav aria-label="Adjacent writing" class="shell border-t border-rule py-8">
           <div class="grid gap-6 sm:grid-cols-2">
             {older && (
-              <a href={`/w/${older.slug}`} class="group block no-underline">
+              <a href={`/w/${older.slug}`} class="group block min-w-0 no-underline">
                 <p class="meta">← Previous</p>
-                <p class="mt-1 text-[1.0625rem] text-ink group-hover:text-accent">{older.title}</p>
+                <p class="mt-1 [overflow-wrap:anywhere] text-[1.0625rem] text-ink group-hover:text-accent">{older.title}</p>
               </a>
             )}
             {newer && (
-              <a href={`/w/${newer.slug}`} class="group block no-underline sm:text-right">
+              <a href={`/w/${newer.slug}`} class="group block min-w-0 no-underline sm:text-right">
                 <p class="meta">Next →</p>
-                <p class="mt-1 text-[1.0625rem] text-ink group-hover:text-accent">{newer.title}</p>
+                <p class="mt-1 [overflow-wrap:anywhere] text-[1.0625rem] text-ink group-hover:text-accent">{newer.title}</p>
               </a>
             )}
           </div>
