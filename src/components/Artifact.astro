@@ -294,7 +294,9 @@ const known = ['curve', 'breakdown', 'matrix', 'timeline'].includes(component);
       paint(Math.min(max, Math.max(min, dataX)));
     });
     svg.addEventListener('mouseleave', () => paint());
-    paint();
+    /* The server SVG already places the cursor on the slider's value.
+       Painting at load dirties the figure and pulls an off-screen chart
+       through content-visibility into the first layout. */
   }
 
   // Breakdown bar readout: hover or keyboard-focus a row and the exact,

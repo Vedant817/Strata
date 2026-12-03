@@ -286,7 +286,10 @@
     font-size: var(--body-size);
     line-height: var(--leading);
     font-synthesis-weight: none;
-    text-rendering: optimizeLegibility;
+    /* Body copy skips kerning. optimizeLegibility on every glyph lengthens
+       the first layout, which is the gap between the HTML arriving and the
+       first paint when the CPU is throttled. Headings still use it. */
+    text-rendering: optimizeSpeed;
     -webkit-font-smoothing: antialiased;
     font-variant-numeric: oldstyle-nums proportional-nums;
   }
@@ -296,6 +299,7 @@
     line-height: 1.18;
     letter-spacing: -0.011em;
     text-wrap: balance;
+    text-rendering: optimizeLegibility;
   }
 
   h1 { font-size: var(--t-3xl); }
