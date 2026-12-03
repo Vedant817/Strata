@@ -63,10 +63,7 @@ const baseSelect = {
 
 export type PostCard = Awaited<ReturnType<typeof listAll>>[number];
 
-export async function listAll(options: { includeSeedlings?: boolean } = {}) {  const database = await readyDb();
-  const statuses = options.includeSeedlings
-    ? (['seedling', 'budding', 'evergreen', 'archived'] as const)
-    : (['seedling', 'budding', 'evergreen'] as const);
+function publicPostsQuery(database: Database, statuses: readonly Post['status'][]) {
   return database
     .select(baseSelect)
     .from(posts)
@@ -76,9 +73,16 @@ export async function listAll(options: { includeSeedlings?: boolean } = {}) {  c
     .orderBy(desc(posts.publishedAt));
 }
 
-export async function listTopics() {
+export async function listAll(options: { includeSeedlings?: boolean } = {}) {
   const database = await readyDb();
-  const rows = await database
+  const statuses = options.includeSeedlings
+    ? (['seedling', 'budding', 'evergreen', 'archived'] as const)
+    : (['seedling', 'budding', 'evergreen'] as const);
+  return publicPostsQuery(database, statuses);
+}
+
+function topicsQuery(database: Database) {
+  return database
     .select({
       id: topics.id,
       slug: topics.slug,
@@ -91,7 +95,11 @@ export async function listTopics() {
     })
     .from(topics)
     .orderBy(asc(topics.name));
-  return rows;
+}
+
+export async function listTopics() {
+  const database = await readyDb();
+  return topicsQuery(database);
 }
 
 export async function listAuthors() {
@@ -157,6 +165,103 @@ export interface ListWithItems {
 
 type Database = Awaited<ReturnType<typeof readyDb>>;
 
+const listFields = {
+  id: readingLists.id,
+  slug: readingLists.slug,
+  title: readingLists.title,
+  description: readingLists.description,
+  ownerHandle: users.handle,
+  ownerId: readingLists.ownerId,
+  isPublic: readingLists.isPublic,
+  shareToken: readingLists.shareToken,
+};
+
+type ListSummaryRow = {
+  id: string;
+  slug: string;
+  title: string;
+  description: string;
+  ownerHandle: string;
+  ownerId: string;
+  isPublic: boolean;
+  shareToken: string | null;
+};
+
+const listItemFields = {
+  listId: readingListItems.listId,
+  ordinal: readingListItems.ordinal,
+  note: readingListItems.note,
+  slug: posts.slug,
+  title: posts.title,
+  dek: posts.dek,
+  status: posts.status,
+  publishedAt: posts.publishedAt,
+  readingMinutes,
+  authorName: users.displayName,
+};
+
+type ListItemRow = {
+  listId: string;
+  ordinal: number;
+  note: string;
+  slug: string;
+  title: string;
+  dek: string;
+  status: Post['status'];
+  publishedAt: number | null;
+  readingMinutes: number;
+  authorName: string;
+};
+
+function toListItem(r: ListItemRow): ListWithItems['items'][number] {
+  return {
+    ordinal: r.ordinal,
+    note: r.note,
+    post: {
+      slug: r.slug,
+      title: r.title,
+      dek: r.dek,
+      status: r.status,
+      publishedAt: r.publishedAt,
+      readingMinutes: Number(r.readingMinutes ?? 1),
+      authorName: r.authorName,
+    },
+  };
+}
+
+function toListWithItems(list: ListSummaryRow, items: ListWithItems['items']): ListWithItems {
+  return {
+    id: list.id,
+    slug: list.slug,
+    title: list.title,
+    description: list.description,
+    ownerHandle: list.ownerHandle,
+    ownerId: list.ownerId,
+    isPublic: Boolean(list.isPublic),
+    hasShareLink: Boolean(list.shareToken),
+    items,
+  };
+}
+
+function publicListQuery(database: Database, slug: string) {
+  return database
+    .select(listFields)
+    .from(readingLists)
+    .innerJoin(users, eq(readingLists.ownerId, users.id))
+    .where(and(eq(readingLists.isPublic, true), eq(readingLists.slug, slug)))
+    .limit(1);
+}
+
+function publicListItemsQuery(database: Database, listFilter: SQL) {
+  return database
+    .select(listItemFields)
+    .from(readingListItems)
+    .innerJoin(posts, eq(readingListItems.postId, posts.id))
+    .innerJoin(users, eq(posts.authorId, users.id))
+    .where(and(listFilter, eq(posts.visibility, 'public'), sql`${posts.publishedAt} is not null`))
+    .orderBy(readingListItems.ordinal);
+}
+
 async function fetchPublicListItems(
   database: Database,
   listIds: string[],
@@ -164,24 +269,7 @@ async function fetchPublicListItems(
   const byList = new Map<string, ListWithItems['items']>();
   if (listIds.length === 0) return byList;
 
-  const rows = await database
-    .select({
-      listId: readingListItems.listId,
-      ordinal: readingListItems.ordinal,
-      note: readingListItems.note,
-      slug: posts.slug,
-      title: posts.title,
-      dek: posts.dek,
-      status: posts.status,
-      publishedAt: posts.publishedAt,
-      readingMinutes: readingMinutes,
-      authorName: users.displayName,
-    })
-    .from(readingListItems)
-    .innerJoin(posts, eq(readingListItems.postId, posts.id))
-    .innerJoin(users, eq(posts.authorId, users.id))
-    .where(and(inArray(readingListItems.listId, listIds), eq(posts.visibility, 'public'), sql`${posts.publishedAt} is not null`))
-    .orderBy(readingListItems.ordinal);
+  const rows = await publicListItemsQuery(database, inArray(readingListItems.listId, listIds));
 
   for (const r of rows) {
     let items = byList.get(r.listId);
@@ -189,19 +277,7 @@ async function fetchPublicListItems(
       items = [];
       byList.set(r.listId, items);
     }
-    items.push({
-      ordinal: r.ordinal,
-      note: r.note,
-      post: {
-        slug: r.slug,
-        title: r.title,
-        dek: r.dek,
-        status: r.status,
-        publishedAt: r.publishedAt,
-        readingMinutes: Number(r.readingMinutes ?? 1),
-        authorName: r.authorName,
-      },
-    });
+    items.push(toListItem(r));
   }
   return byList;
 }
@@ -209,28 +285,14 @@ async function fetchPublicListItems(
 export async function listReadingLists(): Promise<ListWithItems[]> {
   const database = await readyDb();
   const lists = await database
-    .select({
-      id: readingLists.id,
-      slug: readingLists.slug,
-      title: readingLists.title,
-      description: readingLists.description,
-      ownerHandle: users.handle,
-      ownerId: readingLists.ownerId,
-      isPublic: readingLists.isPublic,
-      shareToken: readingLists.shareToken,
-    })
+    .select(listFields)
     .from(readingLists)
     .innerJoin(users, eq(readingLists.ownerId, users.id))
     .where(eq(readingLists.isPublic, true))
     .orderBy(readingLists.createdAt);
 
   const itemsByList = await fetchPublicListItems(database, lists.map((l) => l.id));
-  return lists.map((list) => ({
-    ...list,
-    isPublic: Boolean(list.isPublic),
-    hasShareLink: Boolean(list.shareToken),
-    items: itemsByList.get(list.id) ?? [],
-  }));
+  return lists.map((list) => toListWithItems(list, itemsByList.get(list.id) ?? []));
 }
 
 /**
@@ -240,23 +302,15 @@ export async function listReadingLists(): Promise<ListWithItems[]> {
  * its owner, and anyone holding the unguessable `?key=` link. Anything else
  * gets null — and the page answers 404, because confirming that a private
  * list *exists* would already leak that it does.
- */export async function getAccessibleList(
+ */
+export async function getAccessibleList(
   slug: string,
   viewerUserId: string | null,
   key: string | null,
 ): Promise<ListWithItems | null> {
   const database = await readyDb();
   const [row] = await database
-    .select({
-      id: readingLists.id,
-      slug: readingLists.slug,
-      title: readingLists.title,
-      description: readingLists.description,
-      ownerHandle: users.handle,
-      ownerId: readingLists.ownerId,
-      isPublic: readingLists.isPublic,
-      shareToken: readingLists.shareToken,
-    })
+    .select(listFields)
     .from(readingLists)
     .innerJoin(users, eq(readingLists.ownerId, users.id))
     .where(eq(readingLists.slug, slug))
@@ -274,17 +328,7 @@ export async function listReadingLists(): Promise<ListWithItems[]> {
   if (!allowed) return null;
 
   const itemRows = await database
-    .select({
-      ordinal: readingListItems.ordinal,
-      note: readingListItems.note,
-      slug: posts.slug,
-      title: posts.title,
-      dek: posts.dek,
-      status: posts.status,
-      publishedAt: posts.publishedAt,
-      readingMinutes,
-      authorName: users.displayName,
-    })
+    .select(listItemFields)
     .from(readingListItems)
     .innerJoin(posts, eq(readingListItems.postId, posts.id))
     .innerJoin(users, eq(posts.authorId, users.id))
@@ -294,57 +338,16 @@ export async function listReadingLists(): Promise<ListWithItems[]> {
     )))
     .orderBy(readingListItems.ordinal);
 
-  return {
-    id: row.id,
-    slug: row.slug,
-    title: row.title,
-    description: row.description,
-    ownerHandle: row.ownerHandle,
-    ownerId: row.ownerId,
-    isPublic: Boolean(row.isPublic),
-    hasShareLink: Boolean(row.shareToken),
-    items: itemRows.map((r) => ({
-      ordinal: r.ordinal,
-      note: r.note,
-      post: {
-        slug: r.slug,
-        title: r.title,
-        dek: r.dek,
-        status: r.status,
-        publishedAt: r.publishedAt,
-        readingMinutes: Number(r.readingMinutes ?? 1),
-        authorName: r.authorName,
-      },
-    })),
-  };
+  return toListWithItems(row, itemRows.map(toListItem));
 }
 
 export async function getReadingList(slug: string): Promise<ListWithItems | null> {
   const database = await readyDb();
-  const [list] = await database
-    .select({
-      id: readingLists.id,
-      slug: readingLists.slug,
-      title: readingLists.title,
-      description: readingLists.description,
-      ownerHandle: users.handle,
-      ownerId: readingLists.ownerId,
-      isPublic: readingLists.isPublic,
-      shareToken: readingLists.shareToken,
-    })
-    .from(readingLists)
-    .innerJoin(users, eq(readingLists.ownerId, users.id))
-    .where(and(eq(readingLists.isPublic, true), eq(readingLists.slug, slug)))
-    .limit(1);
+  const [list] = await publicListQuery(database, slug);
   if (!list) return null;
 
   const itemsByList = await fetchPublicListItems(database, [list.id]);
-  return {
-    ...list,
-    isPublic: Boolean(list.isPublic),
-    hasShareLink: Boolean(list.shareToken),
-    items: itemsByList.get(list.id) ?? [],
-  };
+  return toListWithItems(list, itemsByList.get(list.id) ?? []);
 }
 
 /**
@@ -363,93 +366,19 @@ export async function loadFrontPage(listSlug = 'start-here') {
     limit 1
   )`;
   const [all, listRows, itemRows, countRows, topicRows] = await database.batch([
-    database
-      .select(baseSelect)
-      .from(posts)
-      .innerJoin(users, eq(posts.authorId, users.id))
-      .leftJoin(topics, eq(posts.topicId, topics.id))
-      .where(and(inArray(posts.status, [...statuses]), eq(posts.visibility, 'public'), sql`${posts.publishedAt} is not null`))
-      .orderBy(desc(posts.publishedAt)),
-    database
-      .select({
-        id: readingLists.id,
-        slug: readingLists.slug,
-        title: readingLists.title,
-        description: readingLists.description,
-        ownerHandle: users.handle,
-        ownerId: readingLists.ownerId,
-        isPublic: readingLists.isPublic,
-        shareToken: readingLists.shareToken,
-      })
-      .from(readingLists)
-      .innerJoin(users, eq(readingLists.ownerId, users.id))
-      .where(and(eq(readingLists.isPublic, true), eq(readingLists.slug, listSlug)))
-      .limit(1),
-    database
-      .select({
-        listId: readingListItems.listId,
-        ordinal: readingListItems.ordinal,
-        note: readingListItems.note,
-        slug: posts.slug,
-        title: posts.title,
-        dek: posts.dek,
-        status: posts.status,
-        publishedAt: posts.publishedAt,
-        readingMinutes,
-        authorName: users.displayName,
-      })
-      .from(readingListItems)
-      .innerJoin(posts, eq(readingListItems.postId, posts.id))
-      .innerJoin(users, eq(posts.authorId, users.id))
-      .where(and(sql`${readingListItems.listId} = ${listId}`, eq(posts.visibility, 'public'), sql`${posts.publishedAt} is not null`))
-      .orderBy(readingListItems.ordinal),
-    database
-      .select({ status: posts.status, n: count() })
-      .from(posts)
-      .where(and(eq(posts.visibility, 'public'), sql`${posts.publishedAt} is not null`))
-      .groupBy(posts.status),
-    database
-      .select({
-        id: topics.id,
-        slug: topics.slug,
-        name: topics.name,
-        blurb: topics.blurb,
-        total: sql<number>`(
-          select count(*) from posts
-          where posts.topic_id = "topics"."id" and posts.visibility = 'public' and posts.published_at is not null
-        )`,
-      })
-      .from(topics)
-      .orderBy(asc(topics.name)),
+    publicPostsQuery(database, statuses),
+    publicListQuery(database, listSlug),
+    publicListItemsQuery(database, sql`${readingListItems.listId} = ${listId}`),
+    statusCountsQuery(database),
+    topicsQuery(database),
   ]);
 
   const list = listRows[0];
-  const counts: Record<string, number> = { seedling: 0, budding: 0, evergreen: 0, archived: 0 };
-  for (const row of countRows) counts[row.status] = row.n;
   return {
     all,
     topics: topicRows,
-    counts,
-    curated: list
-      ? {
-          ...list,
-          isPublic: Boolean(list.isPublic),
-          hasShareLink: Boolean(list.shareToken),
-          items: itemRows.map((row) => ({
-            ordinal: row.ordinal,
-            note: row.note,
-            post: {
-              slug: row.slug,
-              title: row.title,
-              dek: row.dek,
-              status: row.status,
-              publishedAt: row.publishedAt,
-              readingMinutes: Number(row.readingMinutes ?? 1),
-              authorName: row.authorName,
-            },
-          })),
-        }
-      : null,
+    counts: toStatusCounts(countRows),
+    curated: list ? toListWithItems(list, itemRows.map(toListItem)) : null,
   };
 }
 
@@ -693,17 +622,24 @@ export async function getSeries() {
   return database.select().from(series);
 }
 
-/** Status counts, for the front page. */
-export async function getStatusCounts() {
-  const database = await readyDb();
-  const rows = await database
+function statusCountsQuery(database: Database) {
+  return database
     .select({ status: posts.status, n: count() })
     .from(posts)
     .where(and(eq(posts.visibility, 'public'), sql`${posts.publishedAt} is not null`))
     .groupBy(posts.status);
+}
+
+function toStatusCounts(rows: Array<{ status: Post['status']; n: number }>) {
   const out: Record<string, number> = { seedling: 0, budding: 0, evergreen: 0, archived: 0 };
   for (const r of rows) out[r.status] = r.n;
   return out;
+}
+
+/** Status counts, for the front page. */
+export async function getStatusCounts() {
+  const database = await readyDb();
+  return toStatusCounts(await statusCountsQuery(database));
 }
 
 /**

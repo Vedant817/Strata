@@ -9,11 +9,9 @@
  * author's private notes.
  */
 
-import { sql } from 'drizzle-orm';
-import { parseBody } from '../blocks';
+import { sql, type SQLWrapper } from 'drizzle-orm';
 import { readyDb } from '../db';
 import { posts, postVersions } from '../db/schema';
-import { diffBlocks } from '../diff';
 import { timed } from '../server-timing';
 import {
   annotationRowsQuery,
@@ -22,6 +20,7 @@ import {
 } from './annotations';
 import {
   adjacentQueries,
+  buildRevisionView,
   hydratePost,
   postBySlugQuery,
   previousVersionQuery,
@@ -47,8 +46,8 @@ export interface ArticleDocument {
   neighbourhood: Neighbourhood | null;
 }
 
-function idOfSlug(slug: string) {
-  return sql`(select ${posts.id} from ${posts} where ${posts.slug} = ${slug} limit 1)`;
+function slugField(column: SQLWrapper, slug: string) {
+  return sql`(select ${column} from ${posts} where ${posts.slug} = ${slug} limit 1)`;
 }
 
 export async function loadArticleDocument(
@@ -57,14 +56,13 @@ export async function loadArticleDocument(
 ): Promise<ArticleDocument | null> {
   return timed('article_data', async () => {
     const database = await readyDb();
-    const postId = idOfSlug(slug);
-    const authorId = sql`(select ${posts.authorId} from ${posts} where ${posts.slug} = ${slug} limit 1)`;
-    const publishedAt = sql`(select ${posts.publishedAt} from ${posts} where ${posts.slug} = ${slug} limit 1)`;
+    const postId = slugField(posts.id, slug);
+    const authorId = slugField(posts.authorId, slug);
+    const publishedAt = slugField(posts.publishedAt, slug);
+    const currentVersionId = slugField(posts.currentVersionId, slug);
     const currentNumber = sql`(
       select ${postVersions.versionNumber} from ${postVersions}
-      where ${postVersions.id} = (
-        select ${posts.currentVersionId} from ${posts} where ${posts.slug} = ${slug} limit 1
-      )
+      where ${postVersions.id} = ${currentVersionId}
     )`;
     const [newer, older] = adjacentQueries(database, authorId, publishedAt, postId);
     const [links, forks, nodes] = neighbourhoodStatements(database, postId);
@@ -87,7 +85,7 @@ export async function loadArticleDocument(
       newer,
       older,
       mentionRowsQuery(database, postId),
-      annotationRowsQuery(database, postId, { anonId: viewer.anonId ?? null, currentVersionId: '' }),
+      annotationRowsQuery(database, postId, { anonId: viewer.anonId ?? null }),
       participantCountQuery(database, postId),
       links,
       forks,
@@ -99,11 +97,7 @@ export async function loadArticleDocument(
     const previous = previousRows[0] ?? null;
     return {
       post,
-      view: {
-        current: post.version,
-        compared: previous,
-        diff: previous ? diffBlocks(parseBody(previous.body), post.blocks) : [],
-      },
+      view: buildRevisionView(post.version, previous, post.blocks),
       versions,
       adjacent: { newer: newerRows[0] ?? null, older: olderRows[0] ?? null },
       mentions: toMentions(mentionRows),

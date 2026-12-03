@@ -93,7 +93,7 @@ export const onRequest = defineMiddleware(async (context, next) => withServerTim
     /* The post and everything the anonymous page renders, in one round trip.
        Runs beside identity, so it cannot include that user's private notes. */
     isArticle && slug
-      ? loadArticleDocument(slug, { anonId: context.cookies.get(ANON_COOKIE)?.value ?? null })
+      ? loadArticleDocument(slug, { anonId: context.cookies.get(ANON_COOKIE)?.value || null })
       : Promise.resolve(null),
   ]));
 

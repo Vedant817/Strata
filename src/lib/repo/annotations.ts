@@ -233,7 +233,7 @@ export type AnnotationRow = {
   replies: number | null;
 };
 
-interface Viewer {
+export interface NoteViewer {
   anonId?: string | null;
   authorId?: string | null;
 }
@@ -245,7 +245,7 @@ interface Viewer {
  *  has all three. Callers of this mapper are the two scope listings, which have
  *  already filtered; the narrowing below turns that SQL-level fact into a
  *  type-level one so no consumer has to handle a null it cannot encounter. */
-function toView(row: AnnotationRow, viewer: Viewer): AnnotationView | null {
+function toView(row: AnnotationRow, viewer: NoteViewer): AnnotationView | null {
   const { note } = row;
   // Fails closed on scope. The WHERE clause already excludes these, so this is
   // belt-and-braces: it makes "a publication note never renders in a margin"
@@ -288,9 +288,7 @@ function toView(row: AnnotationRow, viewer: Viewer): AnnotationView | null {
   };
 }
 
-export interface AnnotationViewer {
-  anonId?: string | null;
-  authorId?: string | null;
+export interface AnnotationViewer extends NoteViewer {
   currentVersionId: string;
 }
 
@@ -303,7 +301,7 @@ export interface AnnotationViewer {
  * refetches through `listAnnotations` rather than rendering a batch that
  * omitted their private notes.
  */
-export function annotationRowsQuery(database: Db, postId: SQL, opts: AnnotationViewer) {
+export function annotationRowsQuery(database: Db, postId: SQL, opts: NoteViewer) {
   const ownPrivate = or(
     opts.authorId ? eq(annotations.authorId, opts.authorId) : undefined,
     opts.anonId ? and(isNull(annotations.authorId), eq(annotations.anonId, opts.anonId)) : undefined,

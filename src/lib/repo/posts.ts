@@ -85,10 +85,11 @@ type PostRow = {
   readingMinutes: number;
 };
 
-/** The joined post row, parsed once. Shared by the single-post reads and the article batch. */
+/** The joined post row, parsed once. Shared by single-post reads and the article batch. */
 export function hydratePost(row: PostRow | undefined): PostWithBody | null {
   if (!row) return null;
-  return { ...row.post, ...row, blocks: parseBody(row.version.body) };
+  const { post, ...rest } = row;
+  return { ...post, ...rest, blocks: parseBody(row.version.body) };
 }
 
 function postSelect(database: Db) {
@@ -223,6 +224,18 @@ export interface RevisionView {
   diff: DiffEntry[];
 }
 
+export function buildRevisionView(
+  current: typeof postVersions.$inferSelect,
+  compared: typeof postVersions.$inferSelect | null,
+  currentBlocks?: Block[],
+): RevisionView {
+  return {
+    current,
+    compared,
+    diff: compared ? diffBlocks(parseBody(compared.body), currentBlocks ?? parseBody(current.body)) : [],
+  };
+}
+
 export async function getRevisionView(
   postId: string,
   versionNumber?: number,
@@ -234,11 +247,11 @@ export async function getRevisionView(
   if (!target) return null;
 
   const previous = await getPreviousVersion(postId, target.versionNumber);
-  return {
-    current: target,
-    compared: previous,
-    diff: previous ? diffBlocks(parseBody(previous.body), parseBody(target.body)) : [],
-  };
+  return buildRevisionView(
+    target,
+    previous,
+    !versionNumber && knownPost ? knownPost.blocks : undefined,
+  );
 }
 
 /** Newer and older public posts by the same author. `postId` may be a slug subquery. */

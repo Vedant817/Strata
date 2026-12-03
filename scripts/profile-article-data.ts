@@ -10,11 +10,17 @@ const { blockToPlainText } = await import('../src/lib/blocks');
 const { timed, withServerTiming } = await import('../src/lib/server-timing');
 const { client } = await import('../src/lib/db');
 try {
-  const post = await getPostBySlug('cache-invalidation-is-a-distributed-problem');
-  if (!post || post.visibility !== 'public' || post.publishedAt === null) throw new Error('Public control article unavailable.');
-  const blockTexts = new Map(post.blocks.map(block => [block.id, blockToPlainText(block)]));
+  /* Warm the client, then time a fresh lookup inside the split run. The
+     batch pays for that post read; leaving it outside the split timer made
+     the old path look faster than the work it actually does. Block texts stay
+     outside both timers. */
+  const control = await getPostBySlug('cache-invalidation-is-a-distributed-problem');
+  if (!control || control.visibility !== 'public' || control.publishedAt === null) throw new Error('Public control article unavailable.');
+  const blockTexts = new Map(control.blocks.map(block => [block.id, blockToPlainText(block)]));
   for (let run = 1; run <= 3; run++) {
     const split = await withServerTiming(async () => {
+      const post = await getPostBySlug(control.slug);
+      if (!post) throw new Error('Public control article unavailable.');
       const [view, history, notes, graph, adjacent, mentions, participants] = await Promise.all([
         timed('revision', () => getRevisionView(post.id, undefined, post)),
         timed('history', () => getVersionHistory(post.id)),
@@ -36,7 +42,7 @@ try {
       }));
     });
     const bundled = await withServerTiming(async () => {
-      const doc = await loadArticleDocument(post.slug, { anonId: null });
+      const doc = await loadArticleDocument(control.slug, { anonId: null });
       if (!doc) throw new Error('article batch returned no document');
       const notes = mapAnnotationRows(doc.noteRows, blockTexts, { currentVersionId: doc.post.version.id });
       return new Response(JSON.stringify({
