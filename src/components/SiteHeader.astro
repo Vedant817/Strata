@@ -200,9 +200,9 @@ const navLinks = links;
 <script is:inline define:vars={{ signedIn, handle }}>
   (() => {
     /* Instant palette: one fetch of a compact index, then every keystroke
-       filters in memory. No per-keystroke request, no debounce, no spinner —
-       on a corpus this size the filter is microseconds, so the only latency
-       is the single warm-up fetch, which starts on idle before first use. */
+       filters in memory. No per-keystroke request, no debounce, no spinner.
+       The index loads on the first intent to open, after fonts have the
+       link, and the page list is usable before that fetch returns. */
     const trigger = document.querySelector('[data-palette-trigger]');
     const root = document.querySelector('[data-palette]');
     if (!trigger || !root) return;
@@ -234,17 +234,26 @@ const navLinks = links;
     ];
 
     let posts = null; // [{slug,title,dek,topic,minutes}]
-    let warmed = false;
+    let warmState = 'idle'; // 'idle' | 'loading' | 'ready' | 'error'
     async function warm() {
-      if (warmed) return;
-      warmed = true;
+      if (warmState === 'loading' || warmState === 'ready') return;
+      warmState = 'loading';
       try {
         const res = await fetch('/api/search-index', { headers: { accept: 'application/json' } });
-        if (!res.ok) return;
+        if (!res.ok) {
+          warmState = 'error';
+          return;
+        }
         const json = await res.json();
-        if (Array.isArray(json.posts)) posts = json.posts;
+        if (Array.isArray(json.posts)) {
+          posts = json.posts;
+          warmState = 'ready';
+        } else {
+          warmState = 'error';
+        }
       } catch {
         posts = null;
+        warmState = 'error';
       } finally {
         if (!root.hidden) render(input.value);
       }
@@ -256,6 +265,9 @@ const navLinks = links;
 
     let items = []; // rendered rows: {label, hint, href}
     let active = -1;
+    /* The query the current `items` were built from. A rerender of that same
+       query keeps the row the reader already moved to. */
+    let renderedQuery = null;
     let lastFocus = null;
 
     function matchPosts(q) {
@@ -292,8 +304,11 @@ const navLinks = links;
 
     function render(q) {
       const query = q.trim().toLowerCase();
+      const previousHref = renderedQuery === query && active >= 0 ? items[active]?.href : null;
+      renderedQuery = query;
       items = query ? [...matchPosts(query), ...matchPages(query)] : PAGES.slice(0, 5);
-      active = items.length ? 0 : -1;
+      const kept = previousHref ? items.findIndex((it) => it.href === previousHref) : -1;
+      active = kept >= 0 ? kept : items.length ? 0 : -1;
       list.innerHTML = '';
       input.setAttribute('aria-activedescendant', '');
       all.href = '/search' + (query ? '?q=' + encodeURIComponent(q.trim()) : '');
@@ -301,7 +316,12 @@ const navLinks = links;
         const empty = document.createElement('div');
         empty.setAttribute('role', 'status');
         empty.className = 'px-3 py-3 text-[0.9375rem] text-ink-3';
-        empty.textContent = posts ? 'Nothing matches — try the full search.' : 'Index still loading — try the full search.';
+        empty.textContent =
+          warmState === 'ready'
+            ? 'Nothing matches — try the full search.'
+            : warmState === 'error'
+              ? 'Index unavailable — try the full search.'
+              : 'Index still loading — try the full search.';
         list.appendChild(empty);
         return;
       }
@@ -353,9 +373,10 @@ const navLinks = links;
       lastFocus = document.activeElement;
       root.hidden = false;
       document.body.style.overflow = 'hidden';
+      renderedQuery = null;
+      input.value = '';
       warm();
       render('');
-      input.value = '';
       // Focus synchronously first — in a background tab rAF may never fire,
       // and an unfocused palette is a dead palette. The rAF re-asserts after
       // layout in case the synchronous call raced the unhide.
