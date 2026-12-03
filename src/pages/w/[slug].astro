@@ -14,7 +14,7 @@ import {
   recordRead,
 } from '../../lib/repo/posts';
 import { getIdentity } from '../../lib/repo/auth';
-import { countParticipants, listAnnotations, myReactions, voterKeyFor } from '../../lib/repo/annotations';
+import { countParticipants, listAnnotations, mapAnnotationRows, myReactions, voterKeyFor } from '../../lib/repo/annotations';
 import { listMentions } from '../../lib/repo/webmentions';
 import { isSaved, memoryKeyFor } from '../../lib/repo/reader';
 import { getPostHighlights } from '../../lib/repo/highlights';
@@ -102,33 +102,24 @@ void (async () => {
 })();
 
 /**
- * One round-trip's worth of waiting, not twelve.
+ * The shared document already arrived with the post.
  *
- * This page needs the revision view, the version list, the reader's last receipt,
- * both neighbours, webmentions, every annotation, the participant count, the
- * saved flag, the reader's lists, both sets of highlights, the post's place in
- * the graph, and which model providers this reader holds a key for. Every one of
- * those was `await`ed on its own line, so the page spent the sum of twelve
- * database round-trips before it wrote a single byte of HTML — measured at 633ms
- * of server time against 23ms for the homepage, which needs far less and was
- * still an order of magnitude faster.
+ * Middleware loads the current revision, version list, neighbours, mentions,
+ * notes visible to the anonymous cookie, the participant count and the
+ * neighbourhood in the same libsql batch as the slug lookup. First paint
+ * waits on that one round trip: field runs found FCP equal to LCP, so the
+ * first paint is the document finishing.
  *
- * They do not depend on each other. None of them reads another's result; they
- * all read the post, the cookie and the URL, all of which are in hand above. So
- * they are issued together and awaited once.
+ * What remains here is reader-specific, or a fallback when that batch is
+ * absent. A signed-in author's private notes are not in the batch, because
+ * the batch runs beside session resolution; they are loaded here. A requested
+ * historical revision is loaded above and replaces only the view.
  *
- * This is the article's LCP, and it was worth more than any rendering change:
- * `npm run test:field` reported FCP exactly equal to LCP on all ten of its runs,
- * which means the page's first paint *is* the moment the document finishes
- * arriving. On Slow 4G the 150ms of added latency lands in front of every
- * millisecond saved here, and the whole budget was being spent in the database.
- *
- * Two dependencies remain genuinely serial, and are left serial below:
- * `recommendAfterRead` needs to know whether there *is* a previous read, and
- * `myReactions` needs the annotation ids first. Guessing either one to save a
- * round-trip would trade a correct answer for a faster wrong one.
+ * Two dependencies stay serial below: `recommendAfterRead` needs to know
+ * whether there is a previous read, and `myReactions` needs the annotation ids.
  */
 const canHavePriorState = hadAnonCookie || identity.userId !== null;
+const prefetched = Astro.locals.article ?? null;
 
 const [
   view,
@@ -144,19 +135,27 @@ const [
   neighbourhood,
   readerKeys,
 ] = await timed('article_data', () => Promise.all([
-  // The revision chosen above when there is one; otherwise the current view,
-  // issued alongside the other queries rather than serially and without re-fetching `post`.
-  historicalView ?? getRevisionView(post.id, undefined, post),
-  getVersionHistory(post.id),
+  // The revision chosen above when there is one; otherwise the current view.
+  historicalView ?? prefetched?.view ?? getRevisionView(post.id, undefined, post),
+  prefetched?.versions ?? getVersionHistory(post.id),
   canHavePriorState ? getLastReceipt(anonId, post.id) : Promise.resolve(null),
-  getAdjacent(post.id, post),
-  listMentions(post.id),
-  listAnnotations(post.id, blockTexts, {
-    anonId,
-    authorId: identity.userId,
-    currentVersionId: displayedVersion.id,
-  }),
-  countParticipants(post.id),
+  prefetched?.adjacent ?? getAdjacent(post.id, post),
+  prefetched?.mentions ?? listMentions(post.id),
+  /* Author-private notes are absent from the middleware batch. Refetching the
+     whole list keeps one visibility rule instead of merging two results. */
+  identity.userId || !prefetched
+    ? listAnnotations(post.id, blockTexts, {
+        anonId,
+        authorId: identity.userId,
+        currentVersionId: displayedVersion.id,
+      })
+    : Promise.resolve(
+        mapAnnotationRows(prefetched.noteRows, blockTexts, {
+          anonId,
+          currentVersionId: displayedVersion.id,
+        }),
+      ),
+  prefetched ? Promise.resolve(prefetched.participants) : countParticipants(post.id),
   canHavePriorState ? isSaved(memoryKeyFor(identity.userId, anonId), post.id) : Promise.resolve(false),
   identity.userId
     ? myReadingLists(identity.userId)
@@ -164,7 +163,9 @@ const [
   canHavePriorState
     ? getPostHighlights(post.id, anonId, identity.userId)
     : Promise.resolve([] as Awaited<ReturnType<typeof getPostHighlights>>),
-  timed('graph', () => getNeighbourhood(post.id)).catch(() => null),
+  prefetched
+    ? Promise.resolve(prefetched.neighbourhood)
+    : timed('graph', () => getNeighbourhood(post.id)).catch(() => null),
   /* Was a `for` loop awaiting `resolveKey` once per provider — an N+1 that made
      a signed-in reader's page cost one round-trip per model provider on top of
      everything else, to build a set of booleans. */

@@ -10,8 +10,8 @@
  *     belongs to — it never silently re-attaches to different prose.
  */
 
-import { and, asc, eq, gte, inArray, isNull, or, sql } from 'drizzle-orm';
-import { readyDb } from '../db';
+import { and, asc, eq, gte, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { readyDb, type Db } from '../db';
 import { annotations, annotationReactions, annotationReports, posts, users } from '../db/schema';
 import { nanoid } from '../ids';
 import { renderedInlineText, stripInline } from '../inline';
@@ -223,7 +223,7 @@ const noteSelect = {
   replies: replyCounts,
 } as const;
 
-type NoteRow = {
+export type AnnotationRow = {
   note: typeof annotations.$inferSelect;
   authorHandle: string | null;
   authorName: string | null;
@@ -245,7 +245,7 @@ interface Viewer {
  *  has all three. Callers of this mapper are the two scope listings, which have
  *  already filtered; the narrowing below turns that SQL-level fact into a
  *  type-level one so no consumer has to handle a null it cannot encounter. */
-function toView(row: NoteRow, viewer: Viewer): AnnotationView | null {
+function toView(row: AnnotationRow, viewer: Viewer): AnnotationView | null {
   const { note } = row;
   // Fails closed on scope. The WHERE clause already excludes these, so this is
   // belt-and-braces: it makes "a publication note never renders in a margin"
@@ -288,33 +288,46 @@ function toView(row: NoteRow, viewer: Viewer): AnnotationView | null {
   };
 }
 
+export interface AnnotationViewer {
+  anonId?: string | null;
+  authorId?: string | null;
+  currentVersionId: string;
+}
+
 /**
- * Public notes and this reader's private notes, oldest first, resolved against the
- * given block texts. Replies are attached to their parent in the caller.
+ * Visible notes for one post. `postId` may be a bound id or a slug subquery so
+ * the article batch can run this before the id is known in process.
+ *
+ * Author-private notes are included only when `authorId` is already known.
+ * The article batch does not know the session yet, so a signed-in author
+ * refetches through `listAnnotations` rather than rendering a batch that
+ * omitted their private notes.
  */
-export async function listAnnotations(
-  postId: string,
-  blockTexts: Map<string, string>,
-  opts: { anonId?: string | null; authorId?: string | null; currentVersionId: string } = { currentVersionId: '' },
-): Promise<AnnotationView[]> {
-  const database = await readyDb();
+export function annotationRowsQuery(database: Db, postId: SQL, opts: AnnotationViewer) {
   const ownPrivate = or(
     opts.authorId ? eq(annotations.authorId, opts.authorId) : undefined,
     opts.anonId ? and(isNull(annotations.authorId), eq(annotations.anonId, opts.anonId)) : undefined,
   );
-  const rows = await database
+  return database
     .select(noteSelect)
     .from(annotations)
     .leftJoin(users, eq(annotations.authorId, users.id))
     .where(
       and(
-        eq(annotations.postId, postId),
+        sql`${annotations.postId} = ${postId}`,
         eq(annotations.status, 'visible'),
         or(eq(annotations.isPrivate, false), ownPrivate),
       ),
     )
     .orderBy(asc(annotations.createdAt));
+}
 
+/** Resolve stored anchors against the text the reader is actually looking at. */
+export function mapAnnotationRows(
+  rows: AnnotationRow[],
+  blockTexts: Map<string, string>,
+  opts: AnnotationViewer,
+): AnnotationView[] {
   return rows
     .map((row) => {
       // Narrow the anchor group before anything parses it. `toView` repeats the
@@ -346,6 +359,20 @@ export async function listAnnotations(
       if (AUTHOR_ONLY_KINDS.includes(n.kind) && !n.isAuthor) return false;
       return true;
     });
+}
+
+/**
+ * Public notes and this reader's private notes, oldest first, resolved against the
+ * given block texts. Replies are attached to their parent in the caller.
+ */
+export async function listAnnotations(
+  postId: string,
+  blockTexts: Map<string, string>,
+  opts: AnnotationViewer = { currentVersionId: '' },
+): Promise<AnnotationView[]> {
+  const database = await readyDb();
+  const rows = await annotationRowsQuery(database, sql`${postId}`, opts);
+  return mapAnnotationRows(rows, blockTexts, opts);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -811,19 +838,24 @@ export async function countByPost(postId: string) {
   return Number(row?.n ?? 0);
 }
 
-/** Distinct note authors, for the "N people are arguing here" line. */
-export async function countParticipants(postId: string) {
-  const database = await readyDb();
-  const [row] = await database
+/** Distinct public note authors. `postId` may be a slug subquery. */
+export function participantCountQuery(database: Db, postId: SQL) {
+  return database
     .select({ n: sql<number>`count(distinct coalesce(annotations.author_id, annotations.anon_id))` })
     .from(annotations)
     .where(
       and(
-        eq(annotations.postId, postId),
+        sql`${annotations.postId} = ${postId}`,
         eq(annotations.status, 'visible'),
         eq(annotations.isPrivate, false),
       ),
     );
+}
+
+/** Distinct note authors, for the "N people are arguing here" line. */
+export async function countParticipants(postId: string) {
+  const database = await readyDb();
+  const [row] = await participantCountQuery(database, sql`${postId}`);
   return Number(row?.n ?? 0);
 }
 

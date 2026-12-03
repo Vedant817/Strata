@@ -6,8 +6,8 @@
  * a stored diff is a diff that will be wrong after the next schema change.
  */
 
-import { and, asc, count, desc, eq, getTableColumns, inArray, lt, ne, sql } from 'drizzle-orm';
-import { readyDb } from '../db';
+import { and, asc, count, desc, eq, getTableColumns, inArray, sql, type SQL } from 'drizzle-orm';
+import { readyDb, type Db } from '../db';
 import {
   annotationReactions,
   annotations,
@@ -74,34 +74,46 @@ const baseSelect = {
   readingMinutes: minutes,
 };
 
-export async function getPostBySlug(slug: string): Promise<PostWithBody | null> {
-  const database = await readyDb();
-  const rows = await database
-    .select({ post: posts, version: postVersions, ...baseSelect })
-    .from(posts)
-    .innerJoin(users, eq(posts.authorId, users.id))
-    .leftJoin(topics, eq(posts.topicId, topics.id))
-    .innerJoin(postVersions, eq(posts.currentVersionId, postVersions.id))
-    .where(eq(posts.slug, slug))
-    .limit(1);
-  const row = rows[0];
+type PostRow = {
+  post: typeof posts.$inferSelect;
+  version: typeof postVersions.$inferSelect;
+  authorHandle: string;
+  authorName: string;
+  topicName: string | null;
+  versionCount: number;
+  annotationTotal: number;
+  readingMinutes: number;
+};
+
+/** The joined post row, parsed once. Shared by the single-post reads and the article batch. */
+export function hydratePost(row: PostRow | undefined): PostWithBody | null {
   if (!row) return null;
   return { ...row.post, ...row, blocks: parseBody(row.version.body) };
 }
 
-export async function getPostById(id: string): Promise<PostWithBody | null> {
-  const database = await readyDb();
-  const rows = await database
+function postSelect(database: Db) {
+  return database
     .select({ post: posts, version: postVersions, ...baseSelect })
     .from(posts)
     .innerJoin(users, eq(posts.authorId, users.id))
     .leftJoin(topics, eq(posts.topicId, topics.id))
-    .innerJoin(postVersions, eq(posts.currentVersionId, postVersions.id))
-    .where(eq(posts.id, id))
-    .limit(1);
-  const row = rows[0];
-  if (!row) return null;
-  return { ...row.post, ...row, blocks: parseBody(row.version.body) };
+    .innerJoin(postVersions, eq(posts.currentVersionId, postVersions.id));
+}
+
+export function postBySlugQuery(database: Db, slug: string) {
+  return postSelect(database).where(eq(posts.slug, slug)).limit(1);
+}
+
+export async function getPostBySlug(slug: string): Promise<PostWithBody | null> {
+  const database = await readyDb();
+  const rows = await postBySlugQuery(database, slug);
+  return hydratePost(rows[0]);
+}
+
+export async function getPostById(id: string): Promise<PostWithBody | null> {
+  const database = await readyDb();
+  const rows = await postSelect(database).where(eq(posts.id, id)).limit(1);
+  return hydratePost(rows[0]);
 }
 
 export interface ListOptions {
@@ -160,8 +172,7 @@ export async function getVersions(postId: string) {
 }
 
 /** Version metadata without historical body blobs, for article headers/logs. */
-export async function getVersionHistory(postId: string) {
-  const database = await readyDb();
+export function versionHistoryQuery(database: Db, postId: SQL) {
   return database
     .select({
       id: postVersions.id,
@@ -171,8 +182,13 @@ export async function getVersionHistory(postId: string) {
       isMajor: postVersions.isMajor,
     })
     .from(postVersions)
-    .where(eq(postVersions.postId, postId))
+    .where(sql`${postVersions.postId} = ${postId}`)
     .orderBy(desc(postVersions.versionNumber));
+}
+
+export async function getVersionHistory(postId: string) {
+  const database = await readyDb();
+  return versionHistoryQuery(database, sql`${postId}`);
 }
 
 export async function getVersionByNumber(postId: string, versionNumber: number) {
@@ -186,14 +202,18 @@ export async function getVersionByNumber(postId: string, versionNumber: number) 
 }
 
 /** The version immediately before `versionNumber`, used as the diff base. */
-export async function getPreviousVersion(postId: string, versionNumber: number) {
-  const database = await readyDb();
-  const rows = await database
+export function previousVersionQuery(database: Db, postId: SQL, versionNumber: SQL) {
+  return database
     .select()
     .from(postVersions)
-    .where(and(eq(postVersions.postId, postId), lt(postVersions.versionNumber, versionNumber)))
+    .where(and(sql`${postVersions.postId} = ${postId}`, sql`${postVersions.versionNumber} < ${versionNumber}`))
     .orderBy(desc(postVersions.versionNumber))
     .limit(1);
+}
+
+export async function getPreviousVersion(postId: string, versionNumber: number) {
+  const database = await readyDb();
+  const rows = await previousVersionQuery(database, sql`${postId}`, sql`${versionNumber}`);
   return rows[0] ?? null;
 }
 
@@ -221,39 +241,40 @@ export async function getRevisionView(
   };
 }
 
+/** Newer and older public posts by the same author. `postId` may be a slug subquery. */
+export function adjacentQueries(database: Db, authorId: SQL, publishedAt: SQL, postId: SQL) {
+  const side = (comparison: SQL, order: SQL[]) =>
+    database
+      .select({ slug: posts.slug, title: posts.title })
+      .from(posts)
+      .where(
+        and(
+          sql`${posts.authorId} = ${authorId}`,
+          eq(posts.visibility, 'public'),
+          sql`${posts.id} != ${postId}`,
+          comparison,
+        ),
+      )
+      .orderBy(...order)
+      .limit(1);
+  return [
+    side(sql`${posts.publishedAt} > ${publishedAt}`, [asc(posts.publishedAt)]),
+    side(sql`${posts.publishedAt} < ${publishedAt}`, [desc(posts.publishedAt)]),
+  ] as const;
+}
+
 export async function getAdjacent(postId: string, knownPost?: PostWithBody | null) {
   const database = await readyDb();
   const post = knownPost ?? (await getPostById(postId));
   if (!post?.publishedAt) return { newer: null, older: null };
 
-  const [[newer], [older]] = await Promise.all([
-    database
-      .select({ slug: posts.slug, title: posts.title })
-      .from(posts)
-      .where(
-        and(
-          eq(posts.authorId, post.authorId),
-          eq(posts.visibility, 'public'),
-          ne(posts.id, postId),
-          sql`${posts.publishedAt} > ${post.publishedAt}`,
-        ),
-      )
-      .orderBy(asc(posts.publishedAt))
-      .limit(1),
-    database
-      .select({ slug: posts.slug, title: posts.title })
-      .from(posts)
-      .where(
-        and(
-          eq(posts.authorId, post.authorId),
-          eq(posts.visibility, 'public'),
-          ne(posts.id, postId),
-          sql`${posts.publishedAt} < ${post.publishedAt}`,
-        ),
-      )
-      .orderBy(desc(posts.publishedAt))
-      .limit(1),
-  ]);
+  const [newerQuery, olderQuery] = adjacentQueries(
+    database,
+    sql`${post.authorId}`,
+    sql`${post.publishedAt}`,
+    sql`${postId}`,
+  );
+  const [[newer], [older]] = await Promise.all([newerQuery, olderQuery]);
 
   return { newer: newer ?? null, older: older ?? null };
 }

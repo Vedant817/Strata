@@ -1,5 +1,5 @@
-import { and, desc, eq } from 'drizzle-orm';
-import { readyDb } from '../db/index';
+import { and, desc, eq, sql, type SQL } from 'drizzle-orm';
+import { readyDb, type Db } from '../db/index';
 import { webmentions } from '../db/schema';
 
 /**
@@ -18,15 +18,17 @@ export interface Mention {
   host: string;
 }
 
-export async function listMentions(postId: string, limit = 25): Promise<Mention[]> {
-  const database = await readyDb();
-  const rows = await database
+/** `postId` may be a bound id or a slug subquery. */
+export function mentionRowsQuery(database: Db, postId: SQL, limit = 25) {
+  return database
     .select()
     .from(webmentions)
-    .where(eq(webmentions.postId, postId))
+    .where(sql`${webmentions.postId} = ${postId}`)
     .orderBy(desc(webmentions.createdAt))
     .limit(limit);
+}
 
+export function toMentions(rows: Array<typeof webmentions.$inferSelect>): Mention[] {
   return rows.map((r) => ({
     id: r.id,
     source: r.source,
@@ -36,6 +38,11 @@ export async function listMentions(postId: string, limit = 25): Promise<Mention[
     createdAt: r.createdAt,
     host: hostOf(r.source),
   }));
+}
+
+export async function listMentions(postId: string, limit = 25): Promise<Mention[]> {
+  const database = await readyDb();
+  return toMentions(await mentionRowsQuery(database, sql`${postId}`, limit));
 }
 
 export async function mentionCount(postId: string): Promise<number> {

@@ -1,9 +1,11 @@
 /** Read-only repository probe: explicitly skip all migrations and read public data only. */
 export {};
 process.env.STRATA_SKIP_MIGRATE = '1';
-const { getPostBySlug, getRevisionView, getVersionHistory } = await import('../src/lib/repo/posts');
+const { getPostBySlug, getRevisionView, getVersionHistory, getAdjacent } = await import('../src/lib/repo/posts');
 const { getNeighbourhood } = await import('../src/lib/repo/taxonomy');
-const { listAnnotations } = await import('../src/lib/repo/annotations');
+const { countParticipants, listAnnotations, mapAnnotationRows } = await import('../src/lib/repo/annotations');
+const { listMentions } = await import('../src/lib/repo/webmentions');
+const { loadArticleDocument } = await import('../src/lib/repo/article-read');
 const { blockToPlainText } = await import('../src/lib/blocks');
 const { timed, withServerTiming } = await import('../src/lib/server-timing');
 const { client } = await import('../src/lib/db');
@@ -12,15 +14,52 @@ try {
   if (!post || post.visibility !== 'public' || post.publishedAt === null) throw new Error('Public control article unavailable.');
   const blockTexts = new Map(post.blocks.map(block => [block.id, blockToPlainText(block)]));
   for (let run = 1; run <= 3; run++) {
-    const response = await withServerTiming(async () => {
-      const [, history, notes, graph] = await Promise.all([
+    const split = await withServerTiming(async () => {
+      const [view, history, notes, graph, adjacent, mentions, participants] = await Promise.all([
         timed('revision', () => getRevisionView(post.id, undefined, post)),
         timed('history', () => getVersionHistory(post.id)),
         timed('notes', () => listAnnotations(post.id, blockTexts, { currentVersionId: post.version.id })),
         timed('graph', () => getNeighbourhood(post.id)),
+        getAdjacent(post.id, post),
+        listMentions(post.id),
+        countParticipants(post.id),
       ]);
-      return new Response(JSON.stringify({ history: history.length, notes: notes.length, graphNodes: graph?.nodes.length ?? 0, graphEdges: graph?.edges.length ?? 0 }));
+      return new Response(JSON.stringify({
+        history: history.length,
+        notes: notes.length,
+        graphNodes: graph?.nodes.length ?? 0,
+        graphEdges: graph?.edges.length ?? 0,
+        newer: adjacent.newer?.slug ?? null,
+        mentions: mentions.length,
+        participants,
+        diff: view?.diff.length ?? -1,
+      }));
     });
-    console.log(JSON.stringify({ run, timing: response.headers.get('server-timing'), counts: await response.json() }));
+    const bundled = await withServerTiming(async () => {
+      const doc = await loadArticleDocument(post.slug, { anonId: null });
+      if (!doc) throw new Error('article batch returned no document');
+      const notes = mapAnnotationRows(doc.noteRows, blockTexts, { currentVersionId: doc.post.version.id });
+      return new Response(JSON.stringify({
+        history: doc.versions.length,
+        notes: notes.length,
+        graphNodes: doc.neighbourhood?.nodes.length ?? 0,
+        graphEdges: doc.neighbourhood?.edges.length ?? 0,
+        newer: doc.adjacent.newer?.slug ?? null,
+        mentions: doc.mentions.length,
+        participants: doc.participants,
+        diff: doc.view.diff.length,
+      }));
+    });
+    const splitCounts = await split.json();
+    const bundleCounts = await bundled.json();
+    if (JSON.stringify(splitCounts) !== JSON.stringify(bundleCounts)) {
+      throw new Error(`batch diverged from split reads: ${JSON.stringify({ splitCounts, bundleCounts })}`);
+    }
+    console.log(JSON.stringify({
+      run,
+      split: split.headers.get('server-timing'),
+      bundle: bundled.headers.get('server-timing'),
+      counts: bundleCounts,
+    }));
   }
 } finally { client.close(); }

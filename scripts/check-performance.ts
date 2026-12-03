@@ -66,6 +66,39 @@ try {
   assert.deepEqual((await getNeighbourhood(fork.postId))?.nodes.map(node => node.id).sort(), [a.postId, fork.postId].sort());
   assert.equal(await getNeighbourhood(hidden.postId), null);
   assert.equal(await getNeighbourhood(draft.postId), null);
+  const { loadArticleDocument } = await import('../src/lib/repo/article-read');
+  const { getAdjacent, getRevisionView, getVersionHistory } = await import('../src/lib/repo/posts');
+  const { createAnnotation, listAnnotations, makeAnchor, mapAnnotationRows } = await import('../src/lib/repo/annotations');
+  const { listMentions } = await import('../src/lib/repo/webmentions');
+  const { blockToPlainText } = await import('../src/lib/blocks');
+  const loaded = await loadArticleDocument('perf-one', { anonId: null });
+  assert.ok(loaded);
+  const versionId = loaded.post.version.id;
+  const quote = 'uniqueafter';
+  const anchor = makeAnchor('perf-block', quote, 0, quote.length);
+  await createAnnotation({ postId: a.postId, versionId, blockId: 'perf-block', anchor, body: 'public margin', kind: 'comment', anonId: 'anon-public' });
+  await createAnnotation({ postId: a.postId, versionId, blockId: 'perf-block', anchor, body: 'secret margin', kind: 'comment', anonId: 'anon-secret', isPrivate: true });
+  await createAnnotation({ postId: a.postId, versionId, blockId: 'perf-block', anchor, body: 'author margin', kind: 'comment', authorId: 'perf-author', isPrivate: true });
+  const texts = new Map(loaded.post.blocks.map((block) => [block.id, blockToPlainText(block)]));
+  const viewer = { anonId: 'anon-secret', currentVersionId: versionId };
+  const doc = await loadArticleDocument('perf-one', { anonId: 'anon-secret' });
+  assert.ok(doc);
+  assert.equal(doc.post.id, a.postId);
+  assert.deepEqual(doc.view, await getRevisionView(a.postId, undefined, doc.post));
+  assert.deepEqual(doc.versions, await getVersionHistory(a.postId));
+  assert.deepEqual(doc.adjacent, await getAdjacent(a.postId, doc.post));
+  assert.deepEqual(doc.mentions, await listMentions(a.postId));
+  assert.equal(doc.participants, 1);
+  const mapped = mapAnnotationRows(doc.noteRows, texts, viewer);
+  assert.deepEqual(mapped, await listAnnotations(a.postId, texts, viewer));
+  assert.ok(mapped.some((note) => note.body === 'secret margin' && note.isMine));
+  assert.ok(mapped.some((note) => note.body === 'public margin' && !note.isMine));
+  assert.ok(!mapped.some((note) => note.body === 'author margin'));
+  const asAuthor = await listAnnotations(a.postId, texts, { authorId: 'perf-author', currentVersionId: versionId });
+  assert.ok(asAuthor.some((note) => note.body === 'author margin' && note.isMine));
+  assert.deepEqual(doc.neighbourhood, graph);
+  assert.equal((await loadArticleDocument('perf-hidden', { anonId: null }))?.neighbourhood ?? null, null);
+  assert.equal(await loadArticleDocument('missing-perf-slug', { anonId: null }), null);
   server = spawn(process.execPath, ['dist/server/entry.mjs'], { env: { ...process.env, HOST: '127.0.0.1', PORT: '4418' }, stdio: 'ignore', windowsHide: true });
   const base = 'http://127.0.0.1:4418';
   let ready = false;
@@ -77,6 +110,11 @@ try {
     assert.match(response.headers.get('server-timing') ?? '', /ssr;dur=[\d.]+/);
     if (route.startsWith('/w/')) assert.match(response.headers.get('server-timing') ?? '', /article_data;dur=/);
     const html = await response.text();
+    if (route === '/w/perf-one') {
+      assert.match(html, /public margin/);
+      assert.doesNotMatch(html, /secret margin/);
+      assert.doesNotMatch(html, /author margin/);
+    }
     const faces = [...html.matchAll(/@font-face\{([^}]+)\}/g)].map(match => match[1]);
     assert.ok(faces.length > 0, 'font declarations are present');
     assert.ok(faces.filter(face => face.includes('src:url(')).every(face => face.includes('font-display:optional')), 'no duplicate swapping font face can bypass the optional policy');
@@ -89,6 +127,8 @@ try {
     assert.ok(brotliCompressSync(html).length < 64 * 1024, `${route}: compressed HTML exceeds 64KB`);
     console.log(`ok ${route}: inline JS ${inline} bytes; brotli HTML ${brotliCompressSync(html).length} bytes`);
   }
+  assert.equal((await fetch(base + '/w/perf-hidden')).status, 404);
+  assert.equal((await fetch(base + '/w/perf-draft')).status, 404);
   const sample = { page: 'home', device: 'mobile', lcp: 900, cls: 0.01 };
   const send = (body: unknown, origin = base) => fetch(base + '/api/vitals', { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify(body) });
   const validSample = await send(sample);

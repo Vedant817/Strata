@@ -143,3 +143,14 @@ regression coverage. In the same local-to-remote-DB probe, total HTTP requests
 for revision/history/notes/graph fell from six to four; warm graph reads took
 173–179ms after the change instead of 331–640ms before. These small paired
 screens establish fewer round trips, not a production latency percentile.
+
+An anonymous article then still paid for that work *after* the slug lookup.
+Middleware now loads the post, the previous revision body, version metadata,
+both neighbours, mentions, public notes, the participant count and the
+neighbourhood in one libsql batch. Each statement addresses the post with a
+slug subquery, because a batch cannot read another statement's result. The
+page renders that document. A signed-in reader still takes a later round trip
+for highlights, lists and private notes, which depend on the session resolved
+beside the batch. On that anonymous path `db_http` is one call, and `graph`
+is inside it rather than its own timer. `article_data` records the batch.
+Do not sum it with `access`: `access` already includes the same wait.

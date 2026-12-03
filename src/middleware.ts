@@ -26,8 +26,10 @@
 
 import { defineMiddleware } from 'astro:middleware';
 import { getIdentity, SESSION_COOKIE } from './lib/repo/auth';
+import { loadArticleDocument } from './lib/repo/article-read';
 import { canReadPost, getPostBySlug } from './lib/repo/posts';
 import { touchSession } from './lib/repo/device-sessions';
+import { ANON_COOKIE } from './lib/prefs';
 import { compressResponse } from './lib/compress';
 import { timed, withServerTiming } from './lib/server-timing';
 
@@ -71,9 +73,12 @@ export const onRequest = defineMiddleware(async (context, next) => withServerTim
   if (pathname === '/api/vitals') return next();
   const isPostOrCard = pathname.startsWith('/w/') || pathname.startsWith('/og/');
   const isCard = pathname.startsWith('/og/');
+  // Article HTML only. Share cards and /w/{slug}/webmention.xml keep the single lookup.
+  const isArticle = /^\/w\/[^/]+\/?$/.test(pathname);
+  const slug = context.params.slug;
 
-  const [post, identity] = await timed('access', () => Promise.all([
-    isPostOrCard && context.params.slug ? getPostBySlug(context.params.slug) : Promise.resolve(null),
+  const [lookup, identity, , article] = await timed('access', () => Promise.all([
+    isPostOrCard && !isArticle && slug ? getPostBySlug(slug) : Promise.resolve(null),
     token ? getIdentity(context.cookies) : Promise.resolve(null),
     /* Record which device a session belongs to. Here rather than in
        `getIdentity` because that function only ever sees cookies — the
@@ -84,9 +89,15 @@ export const onRequest = defineMiddleware(async (context, next) => withServerTim
           // Never let bookkeeping fail a request. A missing device label is a
           // cosmetic problem; a 500 on someone's article is a real one.
         })
-      : Promise.resolve(),
+      : Promise.resolve(null),
+    /* The post and everything the anonymous page renders, in one round trip.
+       Runs beside identity, so it cannot include that user's private notes. */
+    isArticle && slug
+      ? loadArticleDocument(slug, { anonId: context.cookies.get(ANON_COOKIE)?.value ?? null })
+      : Promise.resolve(null),
   ]));
 
+  const post = article?.post ?? lookup;
   if (identity) context.locals.identity = identity;
 
   if (isPostOrCard) {
@@ -94,7 +105,10 @@ export const onRequest = defineMiddleware(async (context, next) => withServerTim
     if (!post || !canReadPost(post, userId)) {
       return new Response(null, { status: 404, headers: { 'cache-control': 'private, no-store' } });
     }
-    if (!isCard) context.locals.post = post;
+    if (!isCard) {
+      context.locals.post = post;
+      if (article) context.locals.article = article;
+    }
   }
 
   const response = await timed('render', next);

@@ -1,5 +1,5 @@
-import { and, asc, count, desc, eq, inArray, ne, or, sql } from 'drizzle-orm';
-import { readyDb } from '../db';
+import { and, asc, count, desc, eq, inArray, ne, or, sql, type SQL } from 'drizzle-orm';
+import { readyDb, type Db } from '../db';
 import {
   annotations,
   postLinks,
@@ -455,8 +455,11 @@ export interface Neighbourhood {
   nodes: GraphNode[];
 }
 
-export async function getNeighbourhood(postId: string): Promise<Neighbourhood | null> {
-  const database = await readyDb();
+/**
+ * The three neighbourhood reads. `postId` may be a bound id or a slug subquery,
+ * so the article page can run them in the same HTTP batch as the post lookup.
+ */
+export function neighbourhoodStatements(database: Db, postId: SQL) {
   // Resolve candidates in SQL so these three reads need one HTTP batch.
   const candidateIds = sql`(
     select ${postId}
@@ -469,11 +472,11 @@ export async function getNeighbourhood(postId: string): Promise<Neighbourhood | 
     union select ${posts.forkedFromId} from ${posts}
       where ${posts.id} = ${postId} and ${posts.visibility} = 'public' and ${posts.publishedAt} is not null
   )`;
-  const [linkRows, forkRows, postRows] = await database.batch([
+  return [
     database
       .select()
       .from(postLinks)
-      .where(or(eq(postLinks.fromPostId, postId), eq(postLinks.toPostId, postId))),
+      .where(or(sql`${postLinks.fromPostId} = ${postId}`, sql`${postLinks.toPostId} = ${postId}`)),
     database
       .select({ id: posts.id, forkedFromId: posts.forkedFromId })
       .from(posts)
@@ -481,27 +484,38 @@ export async function getNeighbourhood(postId: string): Promise<Neighbourhood | 
         and(
           eq(posts.visibility, 'public'),
           sql`${posts.publishedAt} is not null`,
-          or(eq(posts.id, postId), eq(posts.forkedFromId, postId)),
+          or(sql`${posts.id} = ${postId}`, sql`${posts.forkedFromId} = ${postId}`),
         ),
       ),
     database
-    .select({
-      id: posts.id,
-      slug: posts.slug,
-      title: posts.title,
-      status: posts.status,
-      publishedAt: posts.publishedAt,
-      authorHandle: users.handle,
-      authorName: users.displayName,
-      versionCount,
-      forkedFromId: posts.forkedFromId,
-    })
-    .from(posts)
-    .innerJoin(users, eq(posts.authorId, users.id))
-    .where(and(sql`${posts.id} in ${candidateIds}`, eq(posts.visibility, 'public'), sql`${posts.publishedAt} is not null`))
-    .orderBy(asc(posts.publishedAt)),
-  ]);
+      .select({
+        id: posts.id,
+        slug: posts.slug,
+        title: posts.title,
+        status: posts.status,
+        publishedAt: posts.publishedAt,
+        authorHandle: users.handle,
+        authorName: users.displayName,
+        versionCount,
+        forkedFromId: posts.forkedFromId,
+      })
+      .from(posts)
+      .innerJoin(users, eq(posts.authorId, users.id))
+      .where(and(sql`${posts.id} in ${candidateIds}`, eq(posts.visibility, 'public'), sql`${posts.publishedAt} is not null`))
+      .orderBy(asc(posts.publishedAt)),
+  ] as const;
+}
 
+type NeighbourhoodRows = {
+  [I in keyof ReturnType<typeof neighbourhoodStatements>]: Awaited<ReturnType<typeof neighbourhoodStatements>[I]>;
+};
+
+export function assembleNeighbourhood(
+  postId: string,
+  linkRows: NeighbourhoodRows[0],
+  forkRows: NeighbourhoodRows[1],
+  postRows: NeighbourhoodRows[2],
+): Neighbourhood | null {
   const allCandidates: GraphNode[] = postRows.map((p) => ({
     id: p.id,
     slug: p.slug,
@@ -560,6 +574,12 @@ export async function getNeighbourhood(postId: string): Promise<Neighbourhood | 
     edges: [...mine, ...theirs],
     nodes,
   };
+}
+
+export async function getNeighbourhood(postId: string): Promise<Neighbourhood | null> {
+  const database = await readyDb();
+  const [linkRows, forkRows, postRows] = await database.batch(neighbourhoodStatements(database, sql`${postId}`));
+  return assembleNeighbourhood(postId, linkRows, forkRows, postRows);
 }
 
 export async function getSeries() {
