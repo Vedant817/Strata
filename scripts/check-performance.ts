@@ -93,10 +93,19 @@ try {
   const send = (body: unknown, origin = base) => fetch(base + '/api/vitals', { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify(body) });
   const validSample = await send(sample);
   assert.equal(validSample.status, 204, await validSample.text());
+  const histogram = await client.execute('SELECT metric, count FROM vital_histograms');
+  assert.equal(histogram.rows.length, 2, 'HTTP acceptance durably records both metric buckets');
+  assert.ok(histogram.rows.every(row => row.count === 1));
+  for (const header of ['dnt', 'sec-gpc']) {
+    assert.equal((await fetch(base + '/api/vitals', { method: 'POST', headers: { origin: base, [header]: '1' }, body: JSON.stringify(sample) })).status, 204);
+  }
+  assert.deepEqual((await client.execute('SELECT metric, count FROM vital_histograms')).rows, histogram.rows, 'opt-outs never persist metrics');
   assert.equal((await send(sample, 'https://foreign.invalid')).status, 403);
   assert.equal((await send({ ...sample, lcp: -1 })).status, 400);
   assert.equal((await send({ ...sample, page: '/private-title' })).status, 400);
   assert.equal((await send({ ...sample, filler: 'x'.repeat(600) })).status, 413);
+  await client.execute('DROP TABLE vital_histograms');
+  assert.equal((await send(sample)).status, 503, 'storage failure is not reported as collected or as bad input');
   console.log('ok incremental indexing, unchanged-post isolation, payloads and vitals validation');
 } finally {
   server?.kill();

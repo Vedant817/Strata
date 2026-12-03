@@ -6,6 +6,8 @@
   "scripts": {
     "test:performance": "tsx scripts/check-performance.ts",
     "test:server-timing": "tsx scripts/check-server-timing.ts",
+    "test:vitals": "tsx scripts/check-vitals.ts",
+    "report:vitals": "node --env-file=.env --import tsx scripts/report-vitals.ts",
     "test:vitals:browser": "node scripts/check-vitals-browser.mjs",
     "test:rapid": "node scripts/rapid.mjs",
     "dev": "astro dev",

@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { parseVitalSample, summarizeVitals, vitalBucket, utcDay } from '../src/lib/vitals';
+
+const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'strata-vitals-'));
+process.env.DATABASE_URL = `file:${path.join(temp, 'qa.db')}`;
+process.env.DATABASE_AUTH_TOKEN = '';
+const { client } = await import('../src/lib/db');
+const { recordVitalSample, readVitalHistograms } = await import('../src/lib/repo/vitals');
+const now = Date.now();
+try {
+  await readVitalHistograms(now);
+  const empty = spawnSync(process.execPath, ['--import', 'tsx', 'scripts/report-vitals.ts'], { env: process.env, encoding: 'utf8', windowsHide: true });
+  assert.equal(empty.status, 0, empty.stderr);
+  assert.equal(JSON.parse(empty.stdout).status, 'insufficient-data', 'zero visits cannot look like acceptance');
+  assert.deepEqual(parseVitalSample({ page: 'home', device: 'mobile', lcp: 1000, secret: 'not retained' }), { page: 'home', device: 'mobile', lcp: 1000 });
+  for (const invalid of [null, {}, { page: ['home'], device: 'mobile', lcp: 1 }, { page: 'home', device: 'mobile', lcp: NaN }, { page: 'home', device: 'mobile', cls: -1 }]) assert.throws(() => parseVitalSample(invalid));
+  assert.equal(vitalBucket('lcp', 100), 1);
+  assert.equal(vitalBucket('lcp', 100.1), 2);
+  assert.deepEqual(summarizeVitals([]), []);
+  const sample = { page: 'home', device: 'mobile', lcp: 1250, cls: 0 };
+  await Promise.all(Array.from({ length: 20 }, () => recordVitalSample(sample, now)));
+  let rows = await readVitalHistograms(now);
+  assert.equal(rows.length, 2, 'twenty visits become two aggregate rows');
+  assert.ok(rows.every(row => row.count === 20), 'atomic upserts never lose concurrent increments');
+  assert.ok(rows.every(row => !('url' in row) && !('anonId' in row)));
+  let report = summarizeVitals(rows);
+  assert.ok(report.every(row => row.status === 'insufficient-data'));
+  assert.deepEqual(report.find(row => row.group.endsWith('/lcp'))?.p75, { lower: 1200, upper: 1300, lowerInclusive: false });
+  assert.deepEqual(report.find(row => row.group.endsWith('/cls'))?.p75, { lower: 0, upper: 0, lowerInclusive: true });
+  // Persisted counts survive a separate process, rather than a module-local map.
+  const child = spawnSync(process.execPath, ['--import', 'tsx', 'scripts/report-vitals.ts'], { env: process.env, encoding: 'utf8', windowsHide: true });
+  assert.equal(child.status, 0, child.stderr);
+  assert.ok(JSON.parse(child.stdout).groups.every((group: { samples: number }) => group.samples === 20));
+  assert.equal(JSON.parse(child.stdout).groups.length, 2, 'read-only report sees the persisted counts from a new process');
+  assert.equal(Number((await client.execute('SELECT sum(count) AS n FROM vital_histograms')).rows[0].n), 40);
+  await recordVitalSample({ page: 'article', device: 'desktop', interaction: 205 }, now);
+  assert.equal(summarizeVitals(await readVitalHistograms(now)).find(row => row.group.endsWith('/interaction'))?.diagnosticOnly, true);
+  const currentDay = utcDay(now);
+  await client.execute({ sql: 'INSERT INTO vital_histograms (day,page,device,metric,bucket,count) VALUES (?,\'other\',\'desktop\',\'lcp\',1,1),(?,\'other\',\'mobile\',\'lcp\',1,1)', args: [currentDay - 28, currentDay - 27] });
+  await recordVitalSample(sample, now);
+  assert.equal((await client.execute({ sql: 'SELECT count(*) AS n FROM vital_histograms WHERE day < ?', args: [currentDay - 27] })).rows[0].n, 0);
+  assert.ok((await readVitalHistograms(now)).some(row => row.day === currentDay - 27), 'oldest retained day is included');
+  report = summarizeVitals([{ page: 'home', device: 'mobile', metric: 'lcp', bucket: 1, count: 75 }, { page: 'home', device: 'mobile', metric: 'lcp', bucket: 40, count: 25 }]);
+  assert.equal(report[0].status, 'sampled-estimate');
+  assert.equal(report[0].p75.upper, 100, 'nearest-rank p75 uses bucket counts, not bucket averages');
+  console.log('ok vitals: input privacy, concurrent persistence, percentile intervals, sample guard, and retention');
+} finally { client.close(); }

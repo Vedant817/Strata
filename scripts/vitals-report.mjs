@@ -13,6 +13,7 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
 for (const [group, metrics] of groups) {
   for (const [metric, values] of Object.entries(metrics)) {
     values.sort((a, b) => a - b);
-    if (values.length) console.log(`${group} ${metric}: p75=${values[Math.ceil(values.length * 0.75) - 1]} samples=${values.length}`);
+    if (values.length) console.log(`${group} ${metric}: p75=${values[Math.ceil(values.length * 0.75) - 1]} samples=${values.length} status=${values.length < 100 ? 'insufficient-data' : 'sampled-estimate'}`);
   }
 }
+if (!groups.size) console.log('insufficient-data: no samples in this log export');

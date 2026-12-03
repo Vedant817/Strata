@@ -32,19 +32,35 @@ Five percent of visits sample LCP, session-window CLS and worst observed event
 interaction duration. The latter is a diagnostic, not field INP. DNT and Global
 Privacy Control disable collection. Samples contain only numeric metrics,
 home/article/other and mobile/desktop; no URLs, query strings, content, account or
-cookie identifiers are logged. No metrics are sent to another service. The
+cookie identifiers are collected. No metrics are sent to another service. The
 endpoint bounds requests at 512 bytes, rejects foreign origins and invalid
-values, and limits writes per process. Operational log retention follows the
-hosting provider policy. This is not a durable cross-instance rate limiter.
+values, and limits writes per process. This is not a durable cross-instance rate limiter.
+The server also honors DNT/GPC request headers. Valid samples increment fixed
+daily histogram buckets in the existing first-party database; there is no
+per-visit row. Writes are atomic across metrics, and a failed write returns 503.
+The report uses the latest 28 UTC days, and collection prunes older counts.
+This avoids depending on the hosting provider's short runtime-log retention.
 
-Export runtime log message lines and run:
+Read the durable aggregates (read-only, skips migrations):
+
+```sh
+npm run report:vitals
+```
+
+The JSON report gives a p75 **interval**, because fixed buckets discard precise
+per-visit values. It marks groups below 100 samples `insufficient-data`; this is
+a reporting guard, not a guarantee of representativeness above 100. Zero rows
+also means insufficient data. Mobile/desktop and page categories stay separate.
+Worst interaction duration remains diagnostic and must not be called field INP.
+
+For historical exports from the earlier log-only collector, run:
 
 ```sh
 node scripts/vitals-report.mjs < runtime-messages.jsonl
 ```
 
-The report prints sample counts and p75 by page/device category. Low sample
-counts cannot establish production acceptance; lab results are kept separate.
+The legacy report prints counts and marks small samples as insufficient. It
+does not backfill durable aggregates or establish production acceptance.
 
 ## Dependencies
 
@@ -87,6 +103,19 @@ a wrong-host certificate through Kernel. The Appwrite zone now has a specific
 `0 issue "letsencrypt.org"`, permits Vercel certificate issuance while retaining
 the Appwrite issuer. Existing cached wildcard answers can live for their former
 3600-second TTL. Verify both DNS authorities, public resolvers and live HTTPS.
+
+Rechecked on 2026-12-03: normal HTTPS validates and returns 200; the local
+resolver, Cloudflare and Google no longer return Appwrite IPv6 addresses.
+Both Appwrite authorities return the specific Vercel CNAME. Vercel reports
+`misconfigured: false` with no conflicts, and a fresh Kernel browser loads the
+custom-domain article over HTTPS. An empty AAAA answer is expected here:
+[Vercel documents that IPv6 is unsupported](https://vercel.com/docs/domains/troubleshooting).
+
+The remaining field-data requirement is measurement, not a DNS repair.
+[Google defines field assessment using real page views at p75](https://web.dev/articles/vitals).
+Synthetic browser runs must not populate the production histogram; force DNT
+and/or block the beacon for synthetic browsing. The TestSprite API boundary
+test submits only opt-outs or invalid input, so it cannot add fake measurements.
 
 Responses expose numeric `Server-Timing` fields: middleware `ssr`, `access`,
 `render`, article `article_data`, `graph`, `personalized`, `db_ready`, and remote

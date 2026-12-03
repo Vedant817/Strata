@@ -51,8 +51,8 @@ const forgotten = Astro.url.searchParams.get('forgotten') === '1';
             Five percent of visits may send anonymous page speed and layout stability numbers to
             this site. Samples include only a page category and mobile or desktop classification,
             with no URL, article text, or reader identifier. Do Not Track and Global Privacy Control
-            disable this sampling. Samples go to operational logs under the hosting provider's
-            retention policy.
+            disable this sampling. The server adds samples to daily numeric buckets, without
+            keeping individual visits. Reports cover 28 days, and collection deletes older counts.
           </li>
         </ul>
         <p class="mt-4 text-[0.9375rem] leading-relaxed text-ink-2">

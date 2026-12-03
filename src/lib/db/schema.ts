@@ -880,6 +880,16 @@ export const notificationMutes = sqliteTable(
   (t) => [primaryKey({ columns: [t.userId, t.kind] })],
 );
 
+/** Daily bounded counts only; deliberately has no visitor, URL or sample ID. */
+export const vitalHistograms = sqliteTable('vital_histograms', {
+  day: integer('day').notNull(),
+  page: text('page', { enum: ['home', 'article', 'other'] }).notNull(),
+  device: text('device', { enum: ['mobile', 'desktop'] }).notNull(),
+  metric: text('metric', { enum: ['lcp', 'cls', 'interaction'] }).notNull(),
+  bucket: integer('bucket').notNull(),
+  count: integer('count').notNull(),
+}, (t) => [primaryKey({ columns: [t.day, t.page, t.device, t.metric, t.bucket] })]);
+
 /* Types                                                                       */
 /* -------------------------------------------------------------------------- */
 

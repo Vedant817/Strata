@@ -1,4 +1,6 @@
 import type { APIRoute } from 'astro';
+import { parseVitalSample } from '../../lib/vitals';
+import { recordVitalSample } from '../../lib/repo/vitals';
 
 let windowStart = 0;
 let received = 0;
@@ -7,6 +9,7 @@ export const POST: APIRoute = async ({ request }) => {
   const origin = request.headers.get('origin');
   const expected = new URL(request.url);
   if (!origin || origin !== expected.origin) return new Response(null, { status: 403 });
+  if (request.headers.get('dnt') === '1' || request.headers.get('sec-gpc') === '1') return new Response(null, { status: 204 });
   const now = Date.now();
   if (now - windowStart > 60_000) { windowStart = now; received = 0; }
   if (++received > 120) return new Response(null, { status: 429 });
@@ -14,6 +17,7 @@ export const POST: APIRoute = async ({ request }) => {
   const reader = request.body?.getReader();
   if (!reader) return new Response(null, { status: 400 });
   let bytes = new Uint8Array();
+  let sample;
   try {
     for (;;) {
       const { done, value } = await reader.read();
@@ -22,17 +26,14 @@ export const POST: APIRoute = async ({ request }) => {
       const joined = new Uint8Array(bytes.length + value.length);
       joined.set(bytes); joined.set(value, bytes.length); bytes = joined;
     }
-    const sample = JSON.parse(new TextDecoder().decode(bytes));
-    if (!['home', 'article', 'other'].includes(sample.page) || !['mobile', 'desktop'].includes(sample.device)) throw new Error();
-    const metrics: Record<string, number> = {};
-    for (const key of ['lcp', 'cls', 'interaction']) {
-      const value = sample[key];
-      if (value === undefined) continue;
-      if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > (key === 'cls' ? 10 : 120_000)) throw new Error();
-      metrics[key] = value;
-    }
-    if (!Object.keys(metrics).length) throw new Error();
-    console.info(JSON.stringify({ event: 'strata.vitals', page: sample.page, device: sample.device, ...metrics }));
-    return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } });
+    sample = parseVitalSample(JSON.parse(new TextDecoder().decode(bytes)));
   } catch { return new Response(null, { status: 400 }); }
+  try {
+    await recordVitalSample(sample);
+    return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } });
+  } catch {
+    // A failed write must not masquerade as a collected sample or malformed input.
+    console.error('[strata] vitals aggregate write failed');
+    return new Response(null, { status: 503, headers: { 'cache-control': 'no-store' } });
+  }
 };
