@@ -66,7 +66,11 @@ does not backfill durable aggregates or establish production acceptance.
 
 Compatible updates remove the reported advisories. `path-to-regexp` is overridden
 within major 6 to its patched release; the retired esbuild-kit loader receives
-patched esbuild. Check both `npm audit` and `npm audit --omit=dev`, exercise
+patched esbuild. `@mapbox/node-pre-gyp` is overridden onto `tar` 8.0.2 or newer
+because every release through 8.0.1 is a high advisory. This repository only
+loads that package's version locator through `@vercel/nft`. It does not pipe
+archives into `tar.extract`, which in tar 8 returns a promise instead of a
+stream, or pack binaries with `tar.create`'s callback form. Check both `npm audit` and `npm audit --omit=dev`, exercise
 `npx drizzle-kit generate` with a scratch config, and build both Node and Vercel
 adapters before updating these overrides. Do not use forced adapter downgrades.
 

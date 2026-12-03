@@ -105,6 +105,7 @@
     "tsx": "^4.23.15"
   },
   "overrides": {
+    "@mapbox/node-pre-gyp": { "tar": "^8.0.2" },
     "path-to-regexp": "^6.3.0",
     "@esbuild-kit/core-utils": { "esbuild": "^0.25.12" },
     "braces": "^3.0.3",
