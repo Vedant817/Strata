@@ -295,9 +295,10 @@ const known = ['curve', 'breakdown', 'matrix', 'timeline'].includes(component);
       paint(Math.min(max, Math.max(min, dataX)));
     });
     svg.addEventListener('mouseleave', () => paint());
-    /* The server SVG already places the cursor on the slider's value.
-       Painting at load dirties the figure and pulls an off-screen chart
-       through content-visibility into the first layout. */
+    /* The server SVG already places the cursor on the slider's initial value.
+       Only repaint if the reader moved the slider before this module ran, so
+       untouched off-screen charts stay out of the first layout. */
+    if (Number(range.value) !== Number(range.defaultValue)) paint();
   }
 
   // Breakdown bar readout: hover or keyboard-focus a row and the exact,
