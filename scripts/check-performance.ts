@@ -101,14 +101,22 @@ try {
   assert.equal((await loadArticleDocument('perf-hidden', { anonId: null }))?.neighbourhood ?? null, null);
   assert.deepEqual((await loadArticleDocument('perf-draft', { anonId: null }))?.adjacent ?? null, { newer: null, older: null });
   assert.equal(await loadArticleDocument('missing-perf-slug', { anonId: null }), null);
-  await db.insert(readingLists).values({ id: 'start-here-list', ownerId: 'perf-author', slug: 'start-here', title: 'Start here', description: 'Orientation', isPublic: true, shareToken: 'secret-list-token' });
-  await db.insert(readingListItems).values({ id: 'start-here-item-1', listId: 'start-here-list', postId: a.postId, ordinal: 0, note: 'Read first' });
+  await db.insert(readingLists).values([
+    { id: 'start-here-z', ownerId: 'perf-author', slug: 'start-here', title: 'Later id duplicate', description: 'Should lose tiebreak', isPublic: true },
+    { id: 'start-here-list', ownerId: 'perf-author', slug: 'start-here', title: 'Start here', description: 'Orientation', isPublic: true, shareToken: 'secret-list-token' },
+  ]);
+  await db.insert(readingListItems).values([
+    { id: 'start-here-item-z', listId: 'start-here-z', postId: b.postId, ordinal: 0, note: 'Duplicate list item' },
+    { id: 'start-here-item-1', listId: 'start-here-list', postId: a.postId, ordinal: 0, note: 'Read first' },
+  ]);
   const front = await loadFrontPage();
   assert.deepEqual(front.all, await listAll());
   assert.deepEqual(front.topics, await listTopics());
   assert.deepEqual(front.counts, await getStatusCounts());
   assert.deepEqual(front.curated, await getReadingList('start-here'));
+  assert.equal(front.curated?.id, 'start-here-list');
   assert.equal(front.curated?.items.length, 1);
+  assert.equal(front.curated?.items[0]?.post.slug, 'perf-one');
   assert.ok(front.curated && !('shareToken' in front.curated), 'list mapping never leaks shareToken');
   server = spawn(process.execPath, ['dist/server/entry.mjs'], { env: { ...process.env, HOST: '127.0.0.1', PORT: '4418' }, stdio: 'ignore', windowsHide: true });
   const base = 'http://127.0.0.1:4418';

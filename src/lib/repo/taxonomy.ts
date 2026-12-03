@@ -249,6 +249,7 @@ function publicListQuery(database: Database, slug: string) {
     .from(readingLists)
     .innerJoin(users, eq(readingLists.ownerId, users.id))
     .where(and(eq(readingLists.isPublic, true), eq(readingLists.slug, slug)))
+    .orderBy(asc(readingLists.id))
     .limit(1);
 }
 
@@ -363,6 +364,7 @@ export async function loadFrontPage(listSlug = 'start-here') {
   const listId = sql`(
     select ${readingLists.id} from ${readingLists}
     where ${readingLists.slug} = ${listSlug} and ${readingLists.isPublic} = 1
+    order by ${readingLists.id} asc
     limit 1
   )`;
   const [all, listRows, itemRows, countRows, topicRows] = await database.batch([
