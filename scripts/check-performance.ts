@@ -157,6 +157,10 @@ try {
   assert.equal((await send({ ...sample, filler: 'x'.repeat(600) })).status, 413);
   await client.execute('DROP TABLE vital_histograms');
   assert.equal((await send(sample)).status, 503, 'storage failure is not reported as collected or as bad input');
+  await client.execute('DROP TABLE post_links');
+  const recovered = await loadArticleDocument('perf-one', { anonId: null });
+  assert.ok(recovered, 'core article still loads when neighbourhood reads fail');
+  assert.equal(recovered.neighbourhood, null);
   console.log('ok incremental indexing, unchanged-post isolation, payloads and vitals validation');
 } finally {
   server?.kill();

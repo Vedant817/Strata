@@ -64,46 +64,90 @@ export async function loadArticleDocument(
       select ${postVersions.versionNumber} from ${postVersions}
       where ${postVersions.id} = ${currentVersionId}
     )`;
-    const [newer, older] = adjacentQueries(database, authorId, publishedAt, postId);
-    const [links, forks, nodes] = neighbourhoodStatements(database, postId);
-    const [
-      postRows,
-      previousRows,
-      versions,
-      newerRows,
-      olderRows,
-      mentionRows,
-      noteRows,
-      participantRows,
-      linkRows,
-      forkRows,
-      graphRows,
-    ] = await database.batch([
-      postBySlugQuery(database, slug),
-      previousVersionQuery(database, postId, currentNumber),
-      versionHistoryQuery(database, postId),
-      newer,
-      older,
-      mentionRowsQuery(database, postId),
-      annotationRowsQuery(database, postId, { anonId: viewer.anonId ?? null }),
-      participantCountQuery(database, postId),
-      links,
-      forks,
-      nodes,
-    ]);
-
-    const post = hydratePost(postRows[0]);
-    if (!post) return null;
-    const previous = previousRows[0] ?? null;
-    return {
-      post,
-      view: buildRevisionView(post.version, previous, post.blocks),
-      versions,
-      adjacent: { newer: newerRows[0] ?? null, older: olderRows[0] ?? null },
-      mentions: toMentions(mentionRows),
-      noteRows,
-      participants: Number(participantRows[0]?.n ?? 0),
-      neighbourhood: assembleNeighbourhood(post.id, linkRows, forkRows, graphRows),
+    const buildCore = () => {
+      const [newer, older] = adjacentQueries(database, authorId, publishedAt, postId);
+      return [
+        postBySlugQuery(database, slug),
+        previousVersionQuery(database, postId, currentNumber),
+        versionHistoryQuery(database, postId),
+        newer,
+        older,
+        mentionRowsQuery(database, postId),
+        annotationRowsQuery(database, postId, { anonId: viewer.anonId ?? null }),
+        participantCountQuery(database, postId),
+      ] as const;
     };
+    const [links, forks, nodes] = neighbourhoodStatements(database, postId);
+    const runCore = () => database.batch(buildCore());
+    type CoreRows = Awaited<ReturnType<typeof runCore>>;
+
+    const toDocument = (
+      [
+        postRows,
+        previousRows,
+        versions,
+        newerRows,
+        olderRows,
+        mentionRows,
+        noteRows,
+        participantRows,
+      ]: CoreRows,
+      graphInputs: {
+        linkRows: Awaited<typeof links>;
+        forkRows: Awaited<typeof forks>;
+        graphRows: Awaited<typeof nodes>;
+      } | null,
+    ): ArticleDocument | null => {
+      const post = hydratePost(postRows[0]);
+      if (!post) return null;
+      const previous = previousRows[0] ?? null;
+      let neighbourhood: Neighbourhood | null = null;
+      if (graphInputs) {
+        try {
+          neighbourhood = assembleNeighbourhood(
+            post.id,
+            graphInputs.linkRows,
+            graphInputs.forkRows,
+            graphInputs.graphRows,
+          );
+        } catch {
+          neighbourhood = null;
+        }
+      }
+      return {
+        post,
+        view: buildRevisionView(post.version, previous, post.blocks),
+        versions,
+        adjacent: { newer: newerRows[0] ?? null, older: olderRows[0] ?? null },
+        mentions: toMentions(mentionRows),
+        noteRows,
+        participants: Number(participantRows[0]?.n ?? 0),
+        neighbourhood,
+      };
+    };
+
+    try {
+      const [
+        postRows,
+        previousRows,
+        versions,
+        newerRows,
+        olderRows,
+        mentionRows,
+        noteRows,
+        participantRows,
+        linkRows,
+        forkRows,
+        graphRows,
+      ] = await database.batch([...buildCore(), links, forks, nodes]);
+      return toDocument(
+        [postRows, previousRows, versions, newerRows, olderRows, mentionRows, noteRows, participantRows],
+        { linkRows, forkRows, graphRows },
+      );
+    } catch {
+      /* Neighbourhood reads are optional; retry only the core article reads
+         so a graph query error renders the article without the diagram. */
+      return toDocument(await runCore(), null);
+    }
   });
 }

@@ -17,53 +17,58 @@ try {
   const control = await getPostBySlug('cache-invalidation-is-a-distributed-problem');
   if (!control || control.visibility !== 'public' || control.publishedAt === null) throw new Error('Public control article unavailable.');
   const blockTexts = new Map(control.blocks.map(block => [block.id, blockToPlainText(block)]));
+  const measureSplit = () => withServerTiming(async () => {
+    const post = await getPostBySlug(control.slug);
+    if (!post) throw new Error('Public control article unavailable.');
+    const [view, history, notes, graph, adjacent, mentions, participants] = await Promise.all([
+      timed('revision', () => getRevisionView(post.id, undefined, post)),
+      timed('history', () => getVersionHistory(post.id)),
+      timed('notes', () => listAnnotations(post.id, blockTexts, { currentVersionId: post.version.id })),
+      timed('graph', () => getNeighbourhood(post.id)),
+      getAdjacent(post.id, post),
+      listMentions(post.id),
+      countParticipants(post.id),
+    ]);
+    return new Response(JSON.stringify({
+      history: history.length,
+      notes: notes.length,
+      graphNodes: graph?.nodes.length ?? 0,
+      graphEdges: graph?.edges.length ?? 0,
+      newer: adjacent.newer?.slug ?? null,
+      mentions: mentions.length,
+      participants,
+      diff: view?.diff.length ?? -1,
+    }));
+  });
+  const measureBundled = () => withServerTiming(async () => {
+    const doc = await loadArticleDocument(control.slug, { anonId: null });
+    if (!doc) throw new Error('article batch returned no document');
+    const notes = mapAnnotationRows(doc.noteRows, blockTexts, { currentVersionId: doc.post.version.id });
+    return new Response(JSON.stringify({
+      history: doc.versions.length,
+      notes: notes.length,
+      graphNodes: doc.neighbourhood?.nodes.length ?? 0,
+      graphEdges: doc.neighbourhood?.edges.length ?? 0,
+      newer: doc.adjacent.newer?.slug ?? null,
+      mentions: doc.mentions.length,
+      participants: doc.participants,
+      diff: doc.view.diff.length,
+    }));
+  });
   for (let run = 1; run <= 3; run++) {
-    const split = await withServerTiming(async () => {
-      const post = await getPostBySlug(control.slug);
-      if (!post) throw new Error('Public control article unavailable.');
-      const [view, history, notes, graph, adjacent, mentions, participants] = await Promise.all([
-        timed('revision', () => getRevisionView(post.id, undefined, post)),
-        timed('history', () => getVersionHistory(post.id)),
-        timed('notes', () => listAnnotations(post.id, blockTexts, { currentVersionId: post.version.id })),
-        timed('graph', () => getNeighbourhood(post.id)),
-        getAdjacent(post.id, post),
-        listMentions(post.id),
-        countParticipants(post.id),
-      ]);
-      return new Response(JSON.stringify({
-        history: history.length,
-        notes: notes.length,
-        graphNodes: graph?.nodes.length ?? 0,
-        graphEdges: graph?.edges.length ?? 0,
-        newer: adjacent.newer?.slug ?? null,
-        mentions: mentions.length,
-        participants,
-        diff: view?.diff.length ?? -1,
-      }));
-    });
-    const bundled = await withServerTiming(async () => {
-      const doc = await loadArticleDocument(control.slug, { anonId: null });
-      if (!doc) throw new Error('article batch returned no document');
-      const notes = mapAnnotationRows(doc.noteRows, blockTexts, { currentVersionId: doc.post.version.id });
-      return new Response(JSON.stringify({
-        history: doc.versions.length,
-        notes: notes.length,
-        graphNodes: doc.neighbourhood?.nodes.length ?? 0,
-        graphEdges: doc.neighbourhood?.edges.length ?? 0,
-        newer: doc.adjacent.newer?.slug ?? null,
-        mentions: doc.mentions.length,
-        participants: doc.participants,
-        diff: doc.view.diff.length,
-      }));
-    });
-    const splitCounts = await split.json();
+    const order = run % 2 === 1 ? (['split', 'bundled'] as const) : (['bundled', 'split'] as const);
+    const split = order[0] === 'split' ? await measureSplit() : undefined;
+    const bundled = await measureBundled();
+    const splitFinal = split ?? await measureSplit();
+    const splitCounts = await splitFinal.json();
     const bundleCounts = await bundled.json();
     if (JSON.stringify(splitCounts) !== JSON.stringify(bundleCounts)) {
       throw new Error(`batch diverged from split reads: ${JSON.stringify({ splitCounts, bundleCounts })}`);
     }
     console.log(JSON.stringify({
       run,
-      split: split.headers.get('server-timing'),
+      order,
+      split: splitFinal.headers.get('server-timing'),
       bundle: bundled.headers.get('server-timing'),
       counts: bundleCounts,
     }));
