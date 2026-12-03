@@ -1,19 +1,14 @@
 ---
 import Base from '../layouts/Base.astro';
 import PostRow from '../components/PostRow.astro';
-import { getReadingList, getStatusCounts, listAll, listTopics } from '../lib/repo/taxonomy';
+import { loadFrontPage } from '../lib/repo/taxonomy';
 import { resolvePrefs, ANON_COOKIE } from '../lib/prefs';
 import { plural } from '../lib/format';
 
 const anonId = Astro.cookies.get(ANON_COOKIE)?.value ?? crypto.randomUUID();
 const prefs = resolvePrefs(Astro.cookies as never, anonId);
 
-const [all, curated, counts, rawTopics] = await Promise.all([
-  listAll(),
-  getReadingList('start-here'),
-  getStatusCounts(),
-  listTopics(),
-]);
+const { all, curated, counts, topics: rawTopics } = await loadFrontPage();
 // An empty topic on the front page reads as a gap, not as a promise. Topics with
 // nothing under them still exist on /topics, where the empty state is honest.
 const topicList = rawTopics.filter((t) => t.total > 0);

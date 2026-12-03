@@ -154,3 +154,8 @@ for highlights, lists and private notes, which depend on the session resolved
 beside the batch. On that anonymous path `db_http` is one call, and `graph`
 is inside it rather than its own timer. `article_data` records the batch.
 Do not sum it with `access`: `access` already includes the same wait.
+
+The front page is the same shape of wait: the post list, the start-here list
+and its items, the status counts and the topics used to be five libsql calls.
+`loadFrontPage` sends them as one batch. The list items address the list with
+a slug subquery. `home_data` is not a separate timer; the calls sit inside `ssr`.

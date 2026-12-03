@@ -348,6 +348,112 @@ export async function getReadingList(slug: string): Promise<ListWithItems | null
 }
 
 /**
+ * The front page's whole read, in one libsql HTTP call.
+ *
+ * `listAll`, the start-here list, its items, the status counts and the topics
+ * do not depend on each other. The list items find their list with a slug
+ * subquery, because a batch cannot see another statement's result.
+ */
+export async function loadFrontPage(listSlug = 'start-here') {
+  const database = await readyDb();
+  const statuses = ['seedling', 'budding', 'evergreen'] as const;
+  const listId = sql`(
+    select ${readingLists.id} from ${readingLists}
+    where ${readingLists.slug} = ${listSlug} and ${readingLists.isPublic} = 1
+    limit 1
+  )`;
+  const [all, listRows, itemRows, countRows, topicRows] = await database.batch([
+    database
+      .select(baseSelect)
+      .from(posts)
+      .innerJoin(users, eq(posts.authorId, users.id))
+      .leftJoin(topics, eq(posts.topicId, topics.id))
+      .where(and(inArray(posts.status, [...statuses]), eq(posts.visibility, 'public'), sql`${posts.publishedAt} is not null`))
+      .orderBy(desc(posts.publishedAt)),
+    database
+      .select({
+        id: readingLists.id,
+        slug: readingLists.slug,
+        title: readingLists.title,
+        description: readingLists.description,
+        ownerHandle: users.handle,
+        ownerId: readingLists.ownerId,
+        isPublic: readingLists.isPublic,
+        shareToken: readingLists.shareToken,
+      })
+      .from(readingLists)
+      .innerJoin(users, eq(readingLists.ownerId, users.id))
+      .where(and(eq(readingLists.isPublic, true), eq(readingLists.slug, listSlug)))
+      .limit(1),
+    database
+      .select({
+        listId: readingListItems.listId,
+        ordinal: readingListItems.ordinal,
+        note: readingListItems.note,
+        slug: posts.slug,
+        title: posts.title,
+        dek: posts.dek,
+        status: posts.status,
+        publishedAt: posts.publishedAt,
+        readingMinutes,
+        authorName: users.displayName,
+      })
+      .from(readingListItems)
+      .innerJoin(posts, eq(readingListItems.postId, posts.id))
+      .innerJoin(users, eq(posts.authorId, users.id))
+      .where(and(sql`${readingListItems.listId} = ${listId}`, eq(posts.visibility, 'public'), sql`${posts.publishedAt} is not null`))
+      .orderBy(readingListItems.ordinal),
+    database
+      .select({ status: posts.status, n: count() })
+      .from(posts)
+      .where(and(eq(posts.visibility, 'public'), sql`${posts.publishedAt} is not null`))
+      .groupBy(posts.status),
+    database
+      .select({
+        id: topics.id,
+        slug: topics.slug,
+        name: topics.name,
+        blurb: topics.blurb,
+        total: sql<number>`(
+          select count(*) from posts
+          where posts.topic_id = "topics"."id" and posts.visibility = 'public' and posts.published_at is not null
+        )`,
+      })
+      .from(topics)
+      .orderBy(asc(topics.name)),
+  ]);
+
+  const list = listRows[0];
+  const counts: Record<string, number> = { seedling: 0, budding: 0, evergreen: 0, archived: 0 };
+  for (const row of countRows) counts[row.status] = row.n;
+  return {
+    all,
+    topics: topicRows,
+    counts,
+    curated: list
+      ? {
+          ...list,
+          isPublic: Boolean(list.isPublic),
+          hasShareLink: Boolean(list.shareToken),
+          items: itemRows.map((row) => ({
+            ordinal: row.ordinal,
+            note: row.note,
+            post: {
+              slug: row.slug,
+              title: row.title,
+              dek: row.dek,
+              status: row.status,
+              publishedAt: row.publishedAt,
+              readingMinutes: Number(row.readingMinutes ?? 1),
+              authorName: row.authorName,
+            },
+          })),
+        }
+      : null,
+  };
+}
+
+/**
  * The whole graph: every post as a node, every declared link as an edge.
  *
  * Modelled from the start even though nothing rendered it until Phase 5, because
