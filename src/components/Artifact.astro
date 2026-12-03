@@ -17,6 +17,7 @@
 import {
   breakdownData,
   curveData,
+  interpolateCurve,
   matrixCases,
   timelineEvents,
   type Case,
@@ -47,14 +48,14 @@ const curvePath =
     : '';
 const curveY = (y: number) => cy(y);
 const curvePx = (v: number) => cx(curve!, v);
+const firstPoint = curve && curve.ok ? interpolateCurve(curve.series, curve.firstX) : null;
 const curveSummary = (() => {
-  if (!curve || !curve.ok) return '';
+  if (!curve || !curve.ok || !firstPoint) return '';
   const base = curve.series[0]!.raw;
-  const first = curve.series.find((p) => p.x >= curve.firstX) ?? curve.series[0]!;
-  const gain = first.raw - base;
+  const gain = firstPoint.raw - base;
   return curve.isRecall
-    ? `${(first.raw * 100).toFixed(1)}% recall at ${Math.round(first.x)} dimensions — ${gain >= 0 ? '+' : ''}${(gain * 100).toFixed(1)} points over the ${Math.round(curve.min)}-dimension baseline.`
-    : `${(first.raw * 100).toFixed(0)}% of reads can be served stale at a ${first.x.toFixed(first.x < 10 ? 1 : 0)}${curve.unit} TTL.`;
+    ? `${(firstPoint.raw * 100).toFixed(1)}% recall at ${Math.round(firstPoint.x)} dimensions — ${gain >= 0 ? '+' : ''}${(gain * 100).toFixed(1)} points over the ${Math.round(curve.min)}-dimension baseline.`
+    : `${(firstPoint.raw * 100).toFixed(0)}% of reads can be served stale at a ${firstPoint.x.toFixed(firstPoint.x < 10 ? 1 : 0)}${curve.unit} TTL.`;
 })();
 
 // -- Breakdown --------------------------------------------------------------
@@ -127,16 +128,16 @@ const known = ['curve', 'breakdown', 'matrix', 'timeline'].includes(component);
                 </g>
               ))}
               <path d={curvePath} fill="none" stroke="var(--accent)" stroke-width="1.75" />
-              <line data-cursor-line x1={curvePx(curve.firstX)} x2={curvePx(curve.firstX)} y1={PAD_C.t} y2={H_CURVE - PAD_C.b} stroke="var(--rule-strong)" stroke-width="1" />
-              <circle data-cursor-dot cx={curvePx(curve.firstX)} cy={curveY(curve.series.find((p) => p.x >= curve.firstX)?.y ?? 0)} r="3.5" fill="var(--accent)" />
+              <line data-cursor-line x1={curvePx(firstPoint!.x)} x2={curvePx(firstPoint!.x)} y1={PAD_C.t} y2={H_CURVE - PAD_C.b} stroke="var(--rule-strong)" stroke-width="1" />
+              <circle data-cursor-dot cx={curvePx(firstPoint!.x)} cy={curveY(firstPoint!.y)} r="3.5" fill="var(--accent)" />
               <text x={PAD_C.l} y={H_CURVE - 8} font-size="10" fill="var(--ink-3)" font-family="var(--font-mono)">{Math.round(curve.min)}</text>
               <text x={W_CURVE - PAD_C.r} y={H_CURVE - 8} text-anchor="end" font-size="10" fill="var(--ink-3)" font-family="var(--font-mono)">{Math.round(curve.max)}{curve.isRecall ? '' : curve.unit}</text>
             </svg>
             <div class="mt-4 flex flex-wrap items-center gap-4 border-t border-rule pt-4">
               <label class="flex flex-1 items-center gap-3">
                 <span class="meta shrink-0">{curve.isRecall ? 'Width' : 'TTL'}</span>
-                <input type="range" min={curve.min} max={curve.max} step={(curve.max - curve.min) / 200} value={curve.firstX} data-curve-range class="w-full accent-[var(--accent)]" aria-label={curve.isRecall ? 'Embedding width' : 'Cache TTL'} />
-                <span class="meta w-16 shrink-0 text-right tabular-nums" data-curve-value>{Math.round(curve.firstX)}{curve.isRecall ? 'd' : curve.unit}</span>
+                <input type="range" min={curve.min} max={curve.max} step={(curve.max - curve.min) / 200} value={firstPoint!.x} data-curve-range class="w-full accent-[var(--accent)]" aria-label={curve.isRecall ? 'Embedding width' : 'Cache TTL'} />
+                <span class="meta w-16 shrink-0 text-right tabular-nums" data-curve-value>{Math.round(firstPoint!.x)}{curve.isRecall ? 'd' : curve.unit}</span>
               </label>
               <p class="max-w-sm text-[0.9375rem] text-ink-2" data-curve-summary>{curveSummary}</p>
             </div>

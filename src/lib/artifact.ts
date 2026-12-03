@@ -42,6 +42,23 @@ export interface CurveData {
   seriesForClient: number[]; // [x, raw, y] triples, for the slider script
 }
 
+export function interpolateCurve(series: Point[], target: number): Point {
+  if (series.length === 0) return { x: target, raw: 0, y: 0 };
+  if (series.length === 1) return series[0]!;
+  let lo = series[0]!;
+  let hi = series[series.length - 1]!;
+  for (let i = 0; i < series.length - 1; i++) {
+    if (series[i]!.x <= target && series[i + 1]!.x >= target) {
+      lo = series[i]!;
+      hi = series[i + 1]!;
+      break;
+    }
+  }
+  const span = hi.x - lo.x || 1;
+  const t = (target - lo.x) / span;
+  return { x: target, raw: lo.raw + (hi.raw - lo.raw) * t, y: lo.y + (hi.y - lo.y) * t };
+}
+
 export function curveData(props: Record<string, unknown>): CurveData {
   const model = str(props.model, 'staleness');
   const min = num(props.min, 0);
@@ -86,6 +103,14 @@ export function curveData(props: Record<string, unknown>): CurveData {
     }
   }
 
+  // Snap to the slider's 200-step grid so the browser input value and the
+  // server-drawn cursor start at the exact same coordinate without a load paint.
+  const rawFirstX = isRecall ? min : Math.min(max, Math.max(min, changeEvery * 2));
+  const step = (max - min) / 200;
+  const firstX = step > 0
+    ? Math.min(max, Math.max(min, min + Math.round((rawFirstX - min) / step) * step))
+    : rawFirstX;
+
   return {
     ok: series.length >= 2,
     isRecall,
@@ -93,7 +118,7 @@ export function curveData(props: Record<string, unknown>): CurveData {
     max,
     unit,
     series,
-    firstX: isRecall ? min : Math.min(max, Math.max(min, changeEvery * 2)),
+    firstX,
     note: isRecall
       ? 'Measured, not modelled. Move the slider to see where the curve actually flattens.'
       : 'Assumes independent (Poisson) changes and exponential decay on read. Real change is burstier, so expect worse than this.',

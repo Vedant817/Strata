@@ -6,7 +6,7 @@ import {
   propsToForm,
   rowsOf,
 } from '../src/lib/artifact-props';
-import { matrixCases, timelineEvents } from '../src/lib/artifact';
+import { curveData, interpolateCurve, matrixCases, timelineEvents } from '../src/lib/artifact';
 
 /** The payload the p99 post already had: paired label/number lists. */
 const real = JSON.stringify({
@@ -158,9 +158,24 @@ results.push(
   ],
 );
 
+const offStepCurve = curveData({ min: 0, max: 100, changeEvery: 6.15 });
+const offStepInterp = interpolateCurve(offStepCurve.series, offStepCurve.firstX);
+const midSampleCurve = curveData({ min: 0, max: 100, changeEvery: 3.2 });
+const midSampleInterp = interpolateCurve(midSampleCurve.series, midSampleCurve.firstX);
+const midSampleIdx = midSampleCurve.series.findIndex((p) => p.x >= midSampleCurve.firstX);
+
 results.push(
   ['a non-object payload is refused', Object.keys(parseArtifactProps('[1,2]')).length === 0, null],
   ['undefined is an empty object, not a throw', Object.keys(parseArtifactProps(undefined)).length === 0, null],
+  ['curve firstX snaps to the 200-step slider grid', Math.abs(offStepCurve.firstX - 12.5) < 1e-9, offStepCurve.firstX],
+  [
+    'curve interpolation lands between bracketing samples',
+    midSampleIdx > 0 &&
+      midSampleInterp.y < midSampleCurve.series[midSampleIdx - 1]!.y &&
+      midSampleInterp.y > midSampleCurve.series[midSampleIdx]!.y &&
+      Math.abs(offStepInterp.x - 12.5) < 1e-9,
+    { offStepInterp, midSampleInterp },
+  ],
 );
 
 let failed = 0;
