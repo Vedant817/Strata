@@ -17,6 +17,9 @@ export default defineConfig({
   output: 'server',
   adapter: onVercel ? vercel() : node({ mode: 'standalone' }),
   trailingSlash: 'ignore',
+  prefetch: {
+    defaultStrategy: 'hover',
+  },
   integrations: [
     // No React. The last island was Marginalia; it and the other two
     // interactive surfaces (the depth dial, the artifact figures) are now plain

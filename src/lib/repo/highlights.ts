@@ -1,5 +1,5 @@
-import { and, desc, eq, isNull, or, sql } from 'drizzle-orm';
-import { readyDb } from '../db';
+import { and, desc, eq, isNull, or, sql, type SQLWrapper } from 'drizzle-orm';
+import { readyDb, type Db } from '../db';
 import { highlights, posts } from '../db/schema';
 import { nanoid } from '../ids';
 
@@ -110,12 +110,12 @@ export async function getHighlights(postId: string, limit = 10): Promise<Hotspot
  * same quotes back onto the text, and that requires the `blockId`, so it cannot
  * be derived from the cross-post list.
  */
-export async function getPostHighlights(
-  postId: string,
+export function postHighlightsQuery(
+  database: Db,
+  postId: SQLWrapper | string,
   anonId: string,
   userId: string | null,
-): Promise<{ postId: string; blockId: string; text: string; createdAt: number }[]> {
-  const database = await readyDb();
+) {
   const key = `a:${anonId}`;
   const who = ownedBy(key, userId);
   return database
@@ -126,8 +126,17 @@ export async function getPostHighlights(
       createdAt: highlights.createdAt,
     })
     .from(highlights)
-    .where(and(eq(highlights.postId, postId), who))
+    .where(and(sql`${highlights.postId} = ${postId}`, who))
     .orderBy(desc(highlights.createdAt));
+}
+
+export async function getPostHighlights(
+  postId: string,
+  anonId: string,
+  userId: string | null,
+): Promise<{ postId: string; blockId: string; text: string; createdAt: number }[]> {
+  const database = await readyDb();
+  return postHighlightsQuery(database, postId, anonId, userId);
 }
 
 export interface ReaderHighlight {

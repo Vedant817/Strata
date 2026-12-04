@@ -1,5 +1,5 @@
 import { and, asc, count, desc, eq, inArray, ne, or, sql, type SQL } from 'drizzle-orm';
-import { readyDb, type Db } from '../db';
+import { readyDb, runVerifiedBatch, type Db } from '../db';
 import {
   annotations,
   postLinks,
@@ -102,9 +102,8 @@ export async function listTopics() {
   return topicsQuery(database);
 }
 
-export async function listAuthors() {
-  const database = await readyDb();
-  const rows = await database
+function authorsQuery(database: Db) {
+  return database
     .select({
       id: users.id,
       handle: users.handle,
@@ -126,7 +125,19 @@ export async function listAuthors() {
     .from(users)
     .where(sql`${users.role} in ('author', 'editor')`)
     .orderBy(asc(users.displayName));
-  return rows;
+}
+
+export async function listAuthors() {
+  const database = await readyDb();
+  return authorsQuery(database);
+}
+
+export async function loadAboutData() {
+  const [authors, countRows] = await runVerifiedBatch((database) => [
+    authorsQuery(database),
+    statusCountsQuery(database),
+  ]);
+  return { authors, counts: toStatusCounts(countRows) };
 }
 
 export async function getAuthor(handle: string) {
@@ -359,7 +370,6 @@ export async function getReadingList(slug: string): Promise<ListWithItems | null
  * subquery, because a batch cannot see another statement's result.
  */
 export async function loadFrontPage(listSlug = 'start-here') {
-  const database = await readyDb();
   const statuses = ['seedling', 'budding', 'evergreen'] as const;
   const listId = sql`(
     select ${readingLists.id} from ${readingLists}
@@ -367,7 +377,7 @@ export async function loadFrontPage(listSlug = 'start-here') {
     order by ${readingLists.id} asc
     limit 1
   )`;
-  const [all, listRows, itemRows, countRows, topicRows] = await database.batch([
+  const [all, listRows, itemRows, countRows, topicRows] = await runVerifiedBatch((database) => [
     publicPostsQuery(database, statuses),
     publicListQuery(database, listSlug),
     publicListItemsQuery(database, sql`${readingListItems.listId} = ${listId}`),
@@ -830,41 +840,44 @@ export async function getListShareToken(listId: string, ownerId: string): Promis
  */
 export async function myReadingLists(ownerId: string) {
   const database = await readyDb();
-  const lists = await database
-    .select({
-      id: readingLists.id,
-      slug: readingLists.slug,
-      title: readingLists.title,
-      isPublic: readingLists.isPublic,
-      hasShareLink: sql<boolean>`${readingLists.shareToken} is not null`,
-      isOwner: sql<boolean>`true`,
-    })
-    .from(readingLists)
-    .where(eq(readingLists.ownerId, ownerId))
-    .orderBy(readingLists.createdAt);
+  const items = sql<number>`(
+    select count(*) from reading_list_items
+    where reading_list_items.list_id = "reading_lists"."id"
+  )`;
+  const [lists, shared] = await database.batch([
+    database
+      .select({
+        id: readingLists.id,
+        slug: readingLists.slug,
+        title: readingLists.title,
+        isPublic: readingLists.isPublic,
+        hasShareLink: sql<boolean>`${readingLists.shareToken} is not null`,
+        isOwner: sql<boolean>`true`,
+        items,
+      })
+      .from(readingLists)
+      .where(eq(readingLists.ownerId, ownerId))
+      .orderBy(readingLists.createdAt),
+    database
+      .select({
+        id: readingLists.id,
+        slug: readingLists.slug,
+        title: readingLists.title,
+        isPublic: readingLists.isPublic,
+        hasShareLink: sql<boolean>`${readingLists.shareToken} is not null`,
+        isOwner: sql<boolean>`false`,
+        items,
+      })
+      .from(listCollaborators)
+      .innerJoin(readingLists, eq(listCollaborators.listId, readingLists.id))
+      .where(eq(listCollaborators.userId, ownerId))
+      .orderBy(readingLists.createdAt),
+  ]);
 
-  const shared = await database
-    .select({
-      id: readingLists.id,
-      slug: readingLists.slug,
-      title: readingLists.title,
-      isPublic: readingLists.isPublic,
-      hasShareLink: sql<boolean>`${readingLists.shareToken} is not null`,
-      isOwner: sql<boolean>`false`,
-    })
-    .from(listCollaborators)
-    .innerJoin(readingLists, eq(listCollaborators.listId, readingLists.id))
-    .where(eq(listCollaborators.userId, ownerId))
-    .orderBy(readingLists.createdAt);
-
-  const all = [...lists, ...shared];
-  const out = [];
-  for (const list of all) {
-    const [count] = await database
-      .select({ n: sql<number>`count(*)` })
-      .from(readingListItems)
-      .where(eq(readingListItems.listId, list.id));
-    out.push({ ...list, isPublic: Boolean(list.isPublic), hasShareLink: Boolean(list.hasShareLink), items: Number(count?.n ?? 0) });
-  }
-  return out;
+  return [...lists, ...shared].map((list) => ({
+    ...list,
+    isPublic: Boolean(list.isPublic),
+    hasShareLink: Boolean(list.hasShareLink),
+    items: Number(list.items ?? 0),
+  }));
 }

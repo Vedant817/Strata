@@ -22,6 +22,7 @@ interface Props {
   signedInAs: string | null;
 }
 const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
+void canWriteAuthorNote;
 ---
 
 <!-- Discoverability. Before this script runs there is no affordance at all, so
@@ -43,7 +44,13 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
 
 <!-- The affordance the script positions. Kept in markup (rather than built in
      JS) so it is one predictable node, not something assembled on selection. -->
-<div class="affordance-group hidden" data-marginalia-affordance>
+<div
+  class="affordance-group hidden"
+  data-marginalia-affordance
+  data-post-id={postId}
+  data-version-id={versionId}
+  data-signed-in-as={signedInAs ?? ''}
+>
   <button type="button" class="affordance" data-marginalia-note>Leave a note →</button>
   <button type="button" class="affordance" data-marginalia-highlight aria-label="Highlight this for yourself">Highlight</button>
   <button type="button" class="affordance" data-marginalia-close aria-label="Close" title="Close">✕</button>
@@ -60,7 +67,7 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
   }
 </style>
 
-<script is:inline define:vars={{ postId, versionId, canWriteAuthorNote, signedInAs }}>
+<script>
   (() => {
     const KINDS = [
       { value: 'comment', label: 'Comment', hint: 'A general response to this sentence.' },
@@ -71,9 +78,12 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
       { value: 'update', label: 'Update', hint: 'This has since changed in the world.' },
     ];
 
-    const hint = document.querySelector('[data-marginalia-hint]');
-    const affordance = document.querySelector('[data-marginalia-affordance]');
+    const hint = document.querySelector<HTMLElement>('[data-marginalia-hint]');
+    const affordance = document.querySelector<HTMLElement>('[data-marginalia-affordance]');
     if (!affordance) return;
+    const postId = affordance.dataset.postId ?? '';
+    const versionId = affordance.dataset.versionId ?? '';
+    const signedInAs = affordance.dataset.signedInAs || null;
 
     /* Show the hint once per browser, then get out of the way for good. Eight
        seconds is long enough to read and short enough not to become furniture;
@@ -81,7 +91,7 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
        brought back on later visits. */
     const HINT_KEY = 'strata_marginalia_hint';
     let hintTimer = 0;
-    const retireHint = (forever) => {
+    const retireHint = (forever: boolean) => {
       if (!hint) return;
       clearTimeout(hintTimer);
       hint.remove();
@@ -99,7 +109,7 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
       } catch {
         seen = false;
       }
-      if (seen || window.innerWidth < 1024) {
+      if (seen || !window.matchMedia('(min-width: 1024px)').matches) {
         hint.remove();
       } else {
         hint.classList.remove('hidden');
@@ -111,32 +121,30 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
       }
     }
 
+    type SelectionCandidate = {
+      blockId: string;
+      quote: string;
+      prefixHint: string;
+      suffixHint: string;
+      x: number;
+      y: number;
+      range: Range;
+    };
     /** Current selection, or null. */
-    let selection = null; // { blockId, quote, prefixHint, suffixHint, x, y, range }
-    let composer = null;
+    let selection: SelectionCandidate | null = null;
+    let composer: HTMLElement | null = null;
     let kind = 'comment';
     let scrollAtSelection = window.scrollY;
     let pushedComposerState = false;
     let highlightPending = false;
     let reloadAfterComposer = false;
-    let composerReturnTarget = null;
-    const highlightError = document.querySelector('[data-highlight-error]');
-    const highlightErrorText = document.querySelector('[data-highlight-error-text]');
+    let composerReturnTarget: HTMLElement | null = null;
+    const highlightError = document.querySelector<HTMLElement>('[data-highlight-error]');
+    const highlightErrorText = document.querySelector<HTMLElement>('[data-highlight-error-text]');
     highlightError?.querySelector('[data-highlight-error-close]')?.addEventListener('click', () => {
       highlightError.classList.add('hidden');
     });
 
-    /**
-     * Dismiss the affordance and any open composer.
-     *
-     * `popHistory` is false when the dismissal is caused by following a link:
-     * the composer pushed a history entry so the browser Back button would
-     * close it rather than leave the article, and popping that entry here
-     * would queue a traversal that races the link's own navigation — the
-     * reader clicks "Next read" and gets sent backwards instead. The link's
-     * navigation supersedes the page anyway, so the entry is left to die
-     * with it rather than competing with the click.
-     */
     const clear = ({ popHistory = true } = {}) => {
       selection = null;
       highlightError?.classList.add('hidden');
@@ -168,17 +176,14 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
         const sel = window.getSelection();
         if (sel && !sel.isCollapsed) sel.removeAllRanges();
       } catch {}
-      /* Do not put it back on dismiss — a hint that returns every time you look
-         away is the overlay problem wearing a different hat. */
       retireHint(true);
     };
 
     /* --- selection capture ------------------------------------------------ */
     function onSelect() {
       if (composer) return;
-      // Every selection replaces the previous candidate, including invalid ones.
       selection = null;
-      affordance.classList.add('hidden');
+      affordance!.classList.add('hidden');
       const sel = window.getSelection();
       if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
         return;
@@ -190,12 +195,8 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
       const block = el?.closest('[data-block-id]');
       if (!block) return;
       const type = block.getAttribute('data-block-type');
-      /* Only blocks whose anchors can be painted back onto the prose (see the
-         `inlinable` set in Prose.astro). A note on a block that never renders
-         its anchor is a note visually untethered from its sentence. */
       if (!type || !['paragraph', 'quote', 'tldr', 'callout'].includes(type)) return;
       const range = sel.getRangeAt(0);
-      // A selection spanning blocks cannot be represented by one block ID.
       if (!block.contains(range.startContainer) || !block.contains(range.endContainer)) return;
       const rect = range.getBoundingClientRect();
       if (rect.width === 0 && rect.height === 0) return;
@@ -203,22 +204,19 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
       const blockText = block.textContent ?? '';
       const at = blockText.indexOf(text);
       scrollAtSelection = window.scrollY;
-      /* Selecting words the reader already marked is a request to undo the mark,
-         not to add another one. Say so on the button instead of leaving them to
-         discover that "Highlight" means "remove". */
       const existingMark = el?.closest('mark[data-reader-highlight]');
-      const removing = existingMark && existingMark.textContent.replace(/\s+/g, ' ').trim() === text;
-      const highlightBtn = affordance.querySelector('[data-marginalia-highlight]');
+      const removing = Boolean(existingMark && (existingMark.textContent ?? '').replace(/\s+/g, ' ').trim() === text);
+      const highlightBtn = affordance!.querySelector<HTMLButtonElement>('[data-marginalia-highlight]');
       if (highlightBtn) {
         highlightBtn.textContent = removing ? 'Remove highlight' : 'Highlight';
         highlightBtn.setAttribute(
           'aria-label',
           removing ? 'Remove this highlight' : 'Highlight this for yourself',
         );
-        highlightBtn.classList.toggle('is-removing', Boolean(removing));
+        highlightBtn.classList.toggle('is-removing', removing);
       }
       selection = {
-        blockId: block.getAttribute('data-block-id'),
+        blockId: block.getAttribute('data-block-id') ?? '',
         quote: text,
         prefixHint: at > 0 ? blockText.slice(Math.max(0, at - 64), at) : '',
         suffixHint: at >= 0 ? blockText.slice(at + text.length, at + text.length + 64) : '',
@@ -231,30 +229,25 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
 
     function positionAffordance() {
       if (!selection) return;
-      affordance.classList.remove('hidden');
+      affordance!.classList.remove('hidden');
       if (hint) retireHint(true);
-      affordance.style.left = Math.min(Math.max(selection.x, 110), window.innerWidth - 110) + 'px';
-      affordance.style.top = Math.max(selection.y - 8, 40) + 'px';
+      affordance!.style.left = Math.min(Math.max(selection.x, 110), window.innerWidth - 110) + 'px';
+      affordance!.style.top = Math.max(selection.y - 8, 40) + 'px';
     }
 
-    function onDown(e) {
-      const t = e.target;
+    function onDown(e: PointerEvent) {
+      const t = e.target as Node | null;
       if (composer && composer.contains(t)) return;
       if (t instanceof Element && highlightError?.contains(t)) return;
       if (t instanceof Element && (t.closest('.affordance') || t.closest('.affordance-group'))) return;
       if (t instanceof Element && t.closest('[data-note-anchor]')) return;
-      // Following a link must not queue a history traversal against it.
-      const navigable = t instanceof Element && t.closest('a[href]');
+      const navigable = t instanceof Element && Boolean(t.closest('a[href]'));
       clear({ popHistory: !navigable });
     }
-    function onKey(e) {
+    function onKey(e: KeyboardEvent) {
       if (e.key === 'Escape') clear();
     }
     function onScroll() {
-      // A reader scrolling to re-read the sentence they are answering must not
-      // lose the draft to it: the scroll-dismiss exists to dismiss the
-      // affordance, and the affordance is already hidden while the composer
-      // is open.
       if (composer) return;
       if (Math.abs(window.scrollY - scrollAtSelection) < 40) return;
       clear();
@@ -282,8 +275,8 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
       const sel = selection;
       if (!sel || highlightPending) return;
       highlightPending = true;
-      const button = affordance.querySelector('[data-marginalia-highlight]');
-      button.disabled = true;
+      const button = affordance!.querySelector<HTMLButtonElement>('[data-marginalia-highlight]');
+      if (button) button.disabled = true;
       clear();
       try {
         const res = await fetch('/api/highlight', {
@@ -295,9 +288,6 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
         if (!res.ok || result?.ok !== true || typeof result.highlighted !== 'boolean') {
           throw new Error(result?.error ?? 'Could not save that highlight. Reload the article and try again.');
         }
-        // Re-render persisted state for either highlighted=true or false. This
-        // also updates the removal forms and preserves inline formatting when
-        // a quote crosses DOM nodes; guessing from the old range can invert it.
         if (composer) {
           reloadAfterComposer = true;
         } else {
@@ -308,15 +298,15 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
           ? 'Could not confirm that highlight. Check your connection, reload the article and try again.'
           : error instanceof Error ? error.message : 'Could not save that highlight. Reload the article and try again.';
         if (highlightErrorText) highlightErrorText.textContent = msg;
-        highlightError.classList.remove('hidden');
+        highlightError?.classList.remove('hidden');
       } finally {
         highlightPending = false;
-        button.disabled = false;
+        if (button) button.disabled = false;
       }
     }
 
     /* --- composer ---------------------------------------------------------- */
-    function openComposer(sel) {
+    function openComposer(sel: SelectionCandidate) {
       if (!sel || composer) return;
       const el = document.createElement('div');
       el.className =
@@ -341,7 +331,7 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
           <p class="mt-2 hidden border border-danger px-3 py-2 text-[0.8125rem] text-danger" data-error role="alert"></p>
           <div class="mt-3 flex items-center justify-between gap-3">
             <div class="min-w-0">
-              <p class="text-[0.75rem] leading-snug text-ink-3">${signedInAs ? `Posting as ${signedInAs}.` : 'Posting anonymously. You can claim these notes later.'}</p>
+              <p class="text-[0.75rem] leading-snug text-ink-3" data-posting-as></p>
               <label class="mt-1.5 flex cursor-pointer items-center gap-2 text-[0.75rem] text-ink-3">
                 <input type="checkbox" class="h-3.5 w-3.5 accent-[var(--accent)]" data-private> Only I can see this
               </label>
@@ -349,13 +339,20 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
             <button type="submit" class="shrink-0 border border-ink bg-ink px-3 py-1.5 text-[0.875rem] text-paper transition-colors hover:border-accent hover:bg-accent disabled:cursor-not-allowed disabled:border-rule disabled:bg-transparent disabled:text-ink-3">Post note</button>
           </div>
         </form>`;
-      el.querySelector('[data-quote]').textContent = sel.quote;
-      el.querySelector('[data-close]').addEventListener('click', () => clear());
+      const quoteEl = el.querySelector<HTMLElement>('[data-quote]');
+      if (quoteEl) quoteEl.textContent = sel.quote;
+      const postingAsEl = el.querySelector<HTMLElement>('[data-posting-as]');
+      if (postingAsEl) {
+        postingAsEl.textContent = signedInAs
+          ? `Posting as ${signedInAs}.`
+          : 'Posting anonymously. You can claim these notes later.';
+      }
+      el.querySelector('[data-close]')?.addEventListener('click', () => clear());
       document.body.appendChild(el);
       composer = el;
-      composerReturnTarget = document.querySelector(`[data-block-id="${CSS.escape(sel.blockId)}"]`);
+      composerReturnTarget = document.querySelector<HTMLElement>(`[data-block-id="${CSS.escape(sel.blockId)}"]`);
       selection = null;
-      affordance.classList.add('hidden');
+      affordance!.classList.add('hidden');
       try {
         const currentSel = window.getSelection();
         if (currentSel && !currentSel.isCollapsed) currentSel.removeAllRanges();
@@ -366,9 +363,10 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
         history.pushState({ strataComposer: true }, '');
       } catch {}
 
-      const kindsEl = el.querySelector('[data-kinds]');
-      const kindHintEl = el.querySelector('[data-kind-hint]');
+      const kindsEl = el.querySelector<HTMLElement>('[data-kinds]');
+      const kindHintEl = el.querySelector<HTMLElement>('[data-kind-hint]');
       const renderKinds = () => {
+        if (!kindsEl || !kindHintEl) return;
         const restoreFocus = kindsEl.contains(document.activeElement);
         kindsEl.innerHTML = '';
         for (const k of KINDS) {
@@ -389,12 +387,13 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
         }
       };
       renderKinds();
-      kindHintEl.textContent = KINDS.find((k) => k.value === kind)?.hint ?? KINDS[0].hint;
+      if (kindHintEl) kindHintEl.textContent = KINDS.find((k) => k.value === kind)?.hint ?? KINDS[0].hint;
 
-      const textarea = el.querySelector('textarea');
-      const submit = el.querySelector('button[type=submit]');
-      const errorEl = el.querySelector('[data-error]');
-      const emptyEl = el.querySelector('[data-empty]');
+      const textarea = el.querySelector<HTMLTextAreaElement>('textarea');
+      const submit = el.querySelector<HTMLButtonElement>('button[type=submit]');
+      const errorEl = el.querySelector<HTMLElement>('[data-error]');
+      const emptyEl = el.querySelector<HTMLElement>('[data-empty]');
+      if (!textarea || !submit || !errorEl || !emptyEl) return;
       textarea.addEventListener('input', () => {
         const has = textarea.value.trim().length > 0;
         submit.disabled = !has;
@@ -403,7 +402,7 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
       submit.disabled = true;
       requestAnimationFrame(() => textarea.focus());
 
-      el.querySelector('form').addEventListener('submit', async (e) => {
+      el.querySelector('form')?.addEventListener('submit', async (e) => {
         e.preventDefault();
         const body = textarea.value.trim();
         if (!body) return;
@@ -411,6 +410,7 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
         submit.textContent = 'Saving…';
         errorEl.classList.add('hidden');
         try {
+          const isPrivate = el.querySelector<HTMLInputElement>('[data-private]')?.checked ?? false;
           const res = await fetch('/api/annotations', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
@@ -423,7 +423,7 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
               suffixHint: sel.suffixHint,
               kind,
               body,
-              isPrivate: el.querySelector('[data-private]').checked,
+              isPrivate,
             }),
           });
           const json = await res.json().catch(() => ({}));
@@ -435,8 +435,6 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
             return;
           }
           submit.textContent = 'Saved';
-          // Render the persisted card with its privacy label, counts and owner
-          // controls. A duplicate response must not append another local card.
           setTimeout(() => {
             const target = new URL(window.location.href);
             target.hash = `note-${json.id}`;
@@ -454,18 +452,15 @@ const { postId, versionId, canWriteAuthorNote, signedInAs } = Astro.props;
       });
     }
 
-    // Keep mousedown on toolbar buttons from collapsing text selection before click fires.
     affordance.addEventListener('mousedown', (e) => {
       if (e.target instanceof Element && e.target.closest('button')) e.preventDefault();
     });
 
-    // Wire the affordance buttons. The note button hands its captured selection
-    // to the composer; the highlight button consumes it in place.
-    affordance.querySelector('[data-marginalia-note]').addEventListener('click', () => {
+    affordance.querySelector('[data-marginalia-note]')?.addEventListener('click', () => {
       const sel = selection;
       if (sel) openComposer(sel);
     });
-    affordance.querySelector('[data-marginalia-highlight]').addEventListener('click', highlightSelection);
+    affordance.querySelector('[data-marginalia-highlight]')?.addEventListener('click', highlightSelection);
     affordance.querySelector('[data-marginalia-close]')?.addEventListener('click', (e) => {
       e.stopPropagation();
       clear();

@@ -6,7 +6,7 @@
  * a stored diff is a diff that will be wrong after the next schema change.
  */
 
-import { and, asc, count, desc, eq, getTableColumns, inArray, sql, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, getTableColumns, inArray, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
 import { readyDb, type Db } from '../db';
 import {
   annotationReactions,
@@ -515,9 +515,8 @@ export async function forkPost(postId: string, authorId: string) {
 /* Reader memory                                                              */
 /* -------------------------------------------------------------------------- */
 
-export async function getLastReceipt(anonId: string, postId: string) {
-  const database = await readyDb();
-  const rows = await database
+export function lastReceiptQuery(database: Db, anonId: string, postId: SQLWrapper | string) {
+  return database
     .select({
       versionId: readReceipts.versionId,
       versionNumber: postVersions.versionNumber,
@@ -525,10 +524,27 @@ export async function getLastReceipt(anonId: string, postId: string) {
     })
     .from(readReceipts)
     .innerJoin(postVersions, eq(readReceipts.versionId, postVersions.id))
-    .where(and(eq(readReceipts.postId, postId), eq(readReceipts.anonId, anonId)))
+    .where(and(sql`${readReceipts.postId} = ${postId}`, eq(readReceipts.anonId, anonId)))
     .orderBy(desc(readReceipts.readAt))
     .limit(1);
+}
+
+export async function getLastReceipt(anonId: string, postId: string) {
+  const database = await readyDb();
+  const rows = await lastReceiptQuery(database, anonId, postId);
   return rows[0] ?? null;
+}
+
+const RECEIPT_WINDOW_MS = 20 * 60 * 1000;
+
+async function hasRecentReceipt(
+  anonId: string,
+  postId: string,
+  versionId: string,
+  now: number,
+): Promise<boolean> {
+  const latest = await getLastReceipt(anonId, postId);
+  return Boolean(latest?.versionId === versionId && now - latest.readAt < RECEIPT_WINDOW_MS);
 }
 
 export async function recordRead(args: {
@@ -539,25 +555,58 @@ export async function recordRead(args: {
 }) {
   const database = await readyDb();
   const now = Date.now();
-  const existing = await getLastReceipt(args.anonId, args.postId);
-  if (existing?.versionId === args.versionId && now - existing.readAt < 20 * 60 * 1000) return;
-
-  await database
-    .insert(readReceipts)
-    .values({ id: nanoid(), postId: args.postId, versionId: args.versionId, anonId: args.anonId, userId: args.userId ?? null, readAt: now });
+  if (await hasRecentReceipt(args.anonId, args.postId, args.versionId, now)) return;
 
   // The impression is the denominator for every drop-off number a writer ever
   // sees. Without it recorded on the server, the reach beacon below has
   // nothing to be a fraction of.
-  await database.insert(readEvents).values({
-    id: nanoid(),
-    postId: args.postId,
-    blockId: null,
-    userId: args.userId ?? null,
-    anonId: args.anonId,
-    event: 'impression',
-    createdAt: now,
-  });
+  await database.batch([
+    database
+      .insert(readReceipts)
+      .values({ id: nanoid(), postId: args.postId, versionId: args.versionId, anonId: args.anonId, userId: args.userId ?? null, readAt: now }),
+    database.insert(readEvents).values({
+      id: nanoid(),
+      postId: args.postId,
+      blockId: null,
+      userId: args.userId ?? null,
+      anonId: args.anonId,
+      event: 'impression',
+      createdAt: now,
+    }),
+  ]);
+}
+
+export async function recordArticleVisit(args: {
+  postId: string;
+  versionId: string;
+  anonId: string;
+  userId?: string | null;
+}) {
+  const database = await readyDb();
+  const now = Date.now();
+  const viewUpdate = database
+    .update(posts)
+    .set({ viewCount: sql`${posts.viewCount} + 1` })
+    .where(eq(posts.id, args.postId));
+  if (await hasRecentReceipt(args.anonId, args.postId, args.versionId, now)) {
+    await viewUpdate;
+    return;
+  }
+  await database.batch([
+    database
+      .insert(readReceipts)
+      .values({ id: nanoid(), postId: args.postId, versionId: args.versionId, anonId: args.anonId, userId: args.userId ?? null, readAt: now }),
+    database.insert(readEvents).values({
+      id: nanoid(),
+      postId: args.postId,
+      blockId: null,
+      userId: args.userId ?? null,
+      anonId: args.anonId,
+      event: 'impression',
+      createdAt: now,
+    }),
+    viewUpdate,
+  ]);
 }
 
 /** One row per block the reader actually reached, batched by the client. */

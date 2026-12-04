@@ -10,11 +10,16 @@ import {
   getPostBySlug,
   getRevisionView,
   getVersionHistory,
-  incrementViews,
-  recordRead,
+  recordArticleVisit,
 } from '../../lib/repo/posts';
 import { getIdentity } from '../../lib/repo/auth';
-import { countParticipants, listAnnotations, mapAnnotationRows, myReactions, voterKeyFor } from '../../lib/repo/annotations';
+import {
+  countParticipants,
+  listAnnotations,
+  mapAnnotationRows,
+  myReactionsForPost,
+  voterKeyFor,
+} from '../../lib/repo/annotations';
 import { listMentions } from '../../lib/repo/webmentions';
 import { isSaved, memoryKeyFor } from '../../lib/repo/reader';
 import { getPostHighlights } from '../../lib/repo/highlights';
@@ -35,7 +40,7 @@ import NextReads from '../../components/NextReads.astro';
 import { recommendAfterRead } from '../../lib/repo/recommend';
 import { PROVIDERS } from '../../lib/ai/providers';
 import { houseKeyFor, freeClaimCaveat } from '../../lib/ai/catalog';
-import { resolveKey } from '../../lib/repo/providerKeys';
+import { configuredProviderIds } from '../../lib/repo/providerKeys';
 import { blockToPlainText, parseBody } from '../../lib/blocks';
 import { ANON_COOKIE, resolvePrefs, DEPTH_COOKIE, DEPTH_LABEL, ensureAnonId, type Depth } from '../../lib/prefs';
 import { minutesAtDepth } from '../../lib/blocks';
@@ -91,35 +96,17 @@ const minutes = {
 /** Marginalia, resolved against the text the reader is actually looking at. */
 const blockTexts = new Map(doc.map((b) => [b.id, blockToPlainText(b)]));
 
-// Telemetry must never block or fail the response.
-void (async () => {
-  try {
-    await recordRead({ postId: post.id, versionId: displayedVersion.id, anonId, userId: identity.userId });
-    await incrementViews(post.id);
-  } catch (err) {
-    console.error('[strata] read receipt failed', err);
-  }
-})();
-
 /**
  * The shared document already arrived with the post.
  *
  * Middleware loads the current revision, version list, neighbours, mentions,
- * notes visible to the anonymous cookie, the participant count and the
- * neighbourhood in the same libsql batch as the slug lookup. First paint
- * waits on that one round trip: field runs found FCP equal to LCP, so the
- * first paint is the document finishing.
- *
- * What remains here is reader-specific, or a fallback when that batch is
- * absent. A signed-in author's private notes are not in the batch, because
- * the batch runs beside session resolution; they are loaded here. A requested
- * historical revision is loaded above and replaces only the view.
- *
- * Two dependencies stay serial below: `recommendAfterRead` needs to know
- * whether there is a previous read, and `myReactions` needs the annotation ids.
+ * notes visible to the anonymous cookie, the participant count, the
+ * neighbourhood, and (for anonymous returning readers) all viewer-specific
+ * state in one libsql batch alongside the slug lookup.
  */
 const canHavePriorState = hadAnonCookie || identity.userId !== null;
 const prefetched = Astro.locals.article ?? null;
+const viewerState = !identity.userId ? prefetched?.viewerState ?? null : null;
 
 const [
   view,
@@ -133,12 +120,18 @@ const [
   ownLists,
   postHighlights,
   neighbourhood,
-  readerKeys,
+  readerHasKey,
+  myReactionSet,
+  candidateNextReads,
 ] = await timed('article_data', () => Promise.all([
   // The revision chosen above when there is one; otherwise the current view.
   historicalView ?? prefetched?.view ?? getRevisionView(post.id, undefined, post),
   prefetched?.versions ?? getVersionHistory(post.id),
-  canHavePriorState ? getLastReceipt(anonId, post.id) : Promise.resolve(null),
+  viewerState
+    ? Promise.resolve(viewerState.lastSeen)
+    : canHavePriorState
+      ? getLastReceipt(anonId, post.id)
+      : Promise.resolve(null),
   prefetched?.adjacent ?? getAdjacent(post.id, post),
   prefetched?.mentions ?? listMentions(post.id),
   /* Author-private notes are absent from the middleware batch. Refetching the
@@ -156,28 +149,35 @@ const [
         }),
       ),
   prefetched ? Promise.resolve(prefetched.participants) : countParticipants(post.id),
-  canHavePriorState ? isSaved(memoryKeyFor(identity.userId, anonId), post.id) : Promise.resolve(false),
+  viewerState
+    ? Promise.resolve(viewerState.isSaved)
+    : canHavePriorState
+      ? isSaved(memoryKeyFor(identity.userId, anonId), post.id)
+      : Promise.resolve(false),
   identity.userId
     ? myReadingLists(identity.userId)
     : Promise.resolve([] as Awaited<ReturnType<typeof myReadingLists>>),
-  canHavePriorState
-    ? getPostHighlights(post.id, anonId, identity.userId)
-    : Promise.resolve([] as Awaited<ReturnType<typeof getPostHighlights>>),
+  viewerState
+    ? Promise.resolve(viewerState.highlights)
+    : canHavePriorState
+      ? getPostHighlights(post.id, anonId, identity.userId)
+      : Promise.resolve([] as Awaited<ReturnType<typeof getPostHighlights>>),
   prefetched
     ? Promise.resolve(prefetched.neighbourhood)
     : timed('graph', () => getNeighbourhood(post.id)).catch(() => null),
-  /* Was a `for` loop awaiting `resolveKey` once per provider — an N+1 that made
-     a signed-in reader's page cost one round-trip per model provider on top of
-     everything else, to build a set of booleans. */
   identity.userId
-    ? Promise.all(
-        PROVIDERS.map((p) =>
-          resolveKey(identity.userId as string, p.id)
-            .then(Boolean)
-            .catch(() => false),
-        ),
-      )
-    : Promise.resolve([] as boolean[]),
+    ? configuredProviderIds(identity.userId).catch(() => new Set<string>())
+    : Promise.resolve(new Set<string>()),
+  viewerState
+    ? Promise.resolve(viewerState.myReactionSet)
+    : canHavePriorState
+      ? myReactionsForPost(voterKeyFor(identity.userId, anonId), post.id)
+      : Promise.resolve(new Set<string>()),
+  viewerState
+    ? Promise.resolve(viewerState.nextReads)
+    : canHavePriorState
+      ? recommendAfterRead(anonId, identity.userId, post.id)
+      : Promise.resolve([] as Awaited<ReturnType<typeof recommendAfterRead>>),
 ]));
 
 if (!view) return new Response(null, { status: 404, statusText: 'Not found' });
@@ -190,21 +190,27 @@ const stats = diffStats(view.diff);
 const reviewed = post.lastReviewedAt ? shortAgo(post.lastReviewedAt) : null;
 const { newer, older } = adjacent;
 
-/** Which reactions this reader has already given, so the buttons can be pressed
- *  rather than merely counted. Runs alongside `recommendAfterRead` and skips when
- *  there are no notes or no prior reader state. */
-const [nextReads, myReactionSet] = await timed('personalized', () => Promise.all([
-  lastSeen ? recommendAfterRead(anonId, identity.userId, post.id) : Promise.resolve([]),
-  canHavePriorState && allNotes.length > 0
-    ? myReactions(voterKeyFor(identity.userId, anonId), allNotes.map((n) => n.id))
-    : Promise.resolve(new Set<string>()),
-]));
+const nextReads = lastSeen ? candidateNextReads : [];
 const mineReactions = [...myReactionSet];
 
-const readerHasKey = new Set<string>();
-PROVIDERS.forEach((p, i) => {
-  if (readerKeys[i]) readerHasKey.add(p.id);
-});
+// Record telemetry after reading `lastSeen` so it never races initial reads
+// or skews prior-state detection, and skip pure speculative prefetches.
+const secPurpose = Astro.request.headers.get('sec-purpose') ?? Astro.request.headers.get('purpose') ?? '';
+const isPurePrefetch = /prefetch/i.test(secPurpose) && !/prerender/i.test(secPurpose);
+if (!isPurePrefetch) {
+  const visitPromise = recordArticleVisit({
+    postId: post.id,
+    versionId: displayedVersion.id,
+    anonId,
+    userId: identity.userId,
+  }).catch((err) => {
+    console.error('[strata] read receipt failed', err);
+  });
+  const requestContext = (globalThis as Record<symbol, unknown>)[
+    Symbol.for('@vercel/request-context')
+  ] as { get?: () => { waitUntil?: (p: Promise<unknown>) => void } } | undefined;
+  requestContext?.get?.()?.waitUntil?.(visitPromise);
+}
 
 /** Sort modes. "Contested" is the one that matters: a post where readers
  *  disagree with each other is where the argument is actually happening, and
@@ -484,8 +490,8 @@ const jsonLd = [
             )
           }
           {reviewed && <span> · reviewed {reviewed}</span>}
-          <span data-presence aria-hidden="true"></span>
         </p>
+        <p class="mt-1 min-h-[1.25rem] text-[0.8125rem] text-ink-3" data-presence data-post-id={post.id} aria-hidden="true"></p>
       </div>
     </header>
     <nav aria-label="Reading controls" class="border-b border-rule bg-surface">
@@ -511,111 +517,91 @@ const jsonLd = [
         </div>
       </div>
     </nav>
-    <script is:inline define:vars={{ askCaveatJson }}>
-  (() => {
-    /* Fill the model box from the live catalogue when a provider is chosen.
-       A text input with a datalist rather than a <select>: catalogues churn
-       daily, and a stale hardcoded list is how Ask ended up calling a model that
-       had been withdrawn. Whatever is typed is sent as-is, so an unlisted model
-       still works.
-
-       Deferred to DOMContentLoaded on purpose. This script is emitted in the
-       article header while the picker it drives is rendered further down the
-       page, so at parse time `getElementById` returns null and the whole thing
-       silently does nothing — which looks exactly like a broken endpoint. */
-    const start = () => {
-      const root = document.querySelector('[data-ask-prefs]');
-      const provider = document.getElementById('ask-provider');
-      const model = document.getElementById('ask-model');
-      const options = document.querySelector('[data-model-options]');
-      const caveat = document.querySelector('[data-ask-caveat]');
-      if (!root || !provider || !model || !options) return;
-
-      /* Tell the reader when this provider cannot actually tell us which models
-         are free, instead of letting "free" imply a guarantee. */
-      let notes = {};
-      try {
-        notes = JSON.parse(askCaveatJson || '{}');
-      } catch {}
-      function paintCaveat() {
-        if (!caveat) return;
-        const text = provider.value ? notes[provider.value] : '';
-        caveat.textContent = text ?? '';
-        caveat.hidden = !text;
-      }
-      provider.addEventListener('change', paintCaveat);
-      paintCaveat();
-
-      let token = 0;
-      async function load() {
-        const id = provider.value;
-        options.innerHTML = '';
-        if (!id) return;
-        const mine = ++token;
-        try {
-          const res = await fetch(`/api/models?provider=${encodeURIComponent(id)}`, {
-            headers: { accept: 'application/json' },
-          });
-          if (!res.ok) return;
-          const body = await res.json();
-          if (mine !== token) return;
-          for (const m of body.models ?? []) {
-            const opt = document.createElement('option');
-            opt.value = m.id;
-            opt.label = m.free ? `${m.label} (free)` : m.label;
-            options.appendChild(opt);
-          }
-        } catch {
-          /* Offline, or the catalogue is down: automatic still works. */
-        }
-      }
-      provider.addEventListener('change', load);
-      if (provider.value) load();
-    };
-
-    if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', start, { once: true });
-    } else {
-      start();
-    }
-  })();
-</script>
-
-<script is:inline define:vars={{ postId: post.id }}>
+    <script>
       (() => {
-        /* Presence heartbeat: anonymous, silent, ambient. Beats while the page
-           is visible; the count next to the byline updates from the same
-           endpoint. Nothing here identifies anyone — the server only ever
-           counts, and a failed beat changes nothing on screen. */
-        const slot = document.querySelector('[data-presence]');
-        if (!slot) return;
-        const paint = (n) => {
-          slot.textContent = n >= 2 ? ` · ${n} reading now` : '';
-        };
-        const beat = async () => {
-          try {
-            const res = await fetch('/api/presence', {
-              method: 'POST',
-              headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({ postId }),
-              keepalive: true,
-            });
-            if (!res.ok) { paint(0); return; }
-            const json = await res.json().catch(() => null);
-            paint(json && typeof json.readers === 'number' ? json.readers : 0);
-          } catch {
-            // Retire stale counts when the heartbeat cannot confirm them.
-            paint(0);
+        const start = () => {
+          const root = document.querySelector<HTMLElement>('[data-ask-prefs]');
+          const provider = document.getElementById('ask-provider') as HTMLSelectElement | HTMLInputElement | null;
+          const model = document.getElementById('ask-model');
+          const options = document.querySelector('[data-model-options]');
+          const caveat = document.querySelector<HTMLElement>('[data-ask-caveat]');
+          if (root && provider && model && options) {
+            let notes: Record<string, string> = {};
+            try {
+              notes = JSON.parse(root.dataset.caveats || '{}');
+            } catch {}
+            function paintCaveat() {
+              if (!caveat) return;
+              const text = provider!.value ? notes[provider!.value] : '';
+              caveat.textContent = text ?? '';
+              caveat.hidden = !text;
+            }
+            provider.addEventListener('change', paintCaveat);
+            paintCaveat();
+
+            let token = 0;
+            async function load() {
+              const id = provider!.value;
+              options!.innerHTML = '';
+              if (!id) return;
+              const mine = ++token;
+              try {
+                const res = await fetch(`/api/models?provider=${encodeURIComponent(id)}`, {
+                  headers: { accept: 'application/json' },
+                });
+                if (!res.ok) return;
+                const body = await res.json();
+                if (mine !== token) return;
+                for (const m of body.models ?? []) {
+                  const opt = document.createElement('option');
+                  opt.value = m.id;
+                  opt.label = m.free ? `${m.label} (free)` : m.label;
+                  options!.appendChild(opt);
+                }
+              } catch {
+                /* Offline, or the catalogue is down: automatic still works. */
+              }
+            }
+            provider.addEventListener('change', load);
+            if (provider.value) void load();
+          }
+
+          const slot = document.querySelector<HTMLElement>('[data-presence]');
+          const postId = slot?.dataset.postId;
+          if (slot && postId) {
+            const paint = (n: number) => {
+              slot.textContent = n >= 2 ? `${n} reading now` : '';
+            };
+            const beat = async () => {
+              try {
+                const res = await fetch('/api/presence', {
+                  method: 'POST',
+                  headers: { 'content-type': 'application/json' },
+                  body: JSON.stringify({ postId }),
+                  keepalive: true,
+                });
+                if (!res.ok) { paint(0); return; }
+                const json = await res.json().catch(() => null);
+                paint(json && typeof json.readers === 'number' ? json.readers : 0);
+              } catch {
+                paint(0);
+              }
+            };
+            const tick = () => {
+              if (document.visibilityState === 'visible') void beat();
+            };
+            if (document.readyState === 'complete') void beat();
+            else window.addEventListener('load', () => void beat(), { once: true });
+            window.setInterval(tick, 30000);
+            document.addEventListener('visibilitychange', tick);
           }
         };
-        const tick = () => {
-          if (document.visibilityState === 'visible') void beat();
-        };
-        // Defer first heartbeat until load completes so it never competes with initial paint/LCP.
-        if (document.readyState === 'complete') void beat();
-        else window.addEventListener('load', () => void beat(), { once: true });
-        window.setInterval(tick, 30000);
-        document.addEventListener('visibilitychange', tick);
+
+        if (document.readyState === 'loading') {
+          document.addEventListener('DOMContentLoaded', start, { once: true });
+        } else {
+          start();
+        }
       })();
     </script>
 
@@ -694,7 +680,7 @@ const jsonLd = [
     </div>
 
     <div class="shell mt-16">
-      <div class="article-body space-y-10">
+      <div class="article-body article-tail space-y-10">
         <section aria-labelledby="depth-heading" class="border-t border-rule pt-6">
           <h2 id="depth-heading" class="meta mb-3">How deep do you want this?</h2>
           {!Astro.cookies.has(DEPTH_COOKIE) && (
@@ -946,7 +932,7 @@ const jsonLd = [
               reader is entitled to ask before they read the answer. */}
           {
             askProviders.length > 0 && (
-              <details class="mt-3 max-w-xl" data-ask-prefs>
+              <details class="mt-3 max-w-xl" data-ask-prefs data-caveats={askCaveatJson}>
                 <summary class="meta cursor-pointer text-ink-3 hover:text-ink">
                   Answer with a specific model
                 </summary>

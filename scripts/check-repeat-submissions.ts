@@ -215,11 +215,17 @@ async function main() {
       await fetch(`${base}/w/${post2}`, { headers: { cookie: `strata_anon=id-${RUN}` } })
     ).text();
     const blockId = /data-block-id="([^"]+)"/.exec(html)?.[1] ?? '';
-    /* The island receives its ids through `define:vars`, so they are constants in
-       the inline script rather than attributes. Read them where they actually
-       are, or the probe silently tests nothing. */
-    const versionId = /(?:const|let|var)\s+versionId\s*=\s*["']([^"']+)["']/.exec(html)?.[1] ?? '';
-    const postIdAttr = /(?:const|let|var)\s+postId\s*=\s*["']([^"']+)["']/.exec(html)?.[1] ?? '';
+    /* Marginalia carries its ids as data attributes on the affordance (with
+       inline variable fallback if rendered inline). Read them where they are,
+       or the probe silently tests nothing. */
+    const versionId =
+      /data-version-id="([^"]+)"/.exec(html)?.[1] ??
+      /(?:const|let|var)\s+versionId\s*=\s*["']([^"']+)["']/.exec(html)?.[1] ??
+      '';
+    const postIdAttr =
+      /data-post-id="([^"]+)"/.exec(html)?.[1] ??
+      /(?:const|let|var)\s+postId\s*=\s*["']([^"']+)["']/.exec(html)?.[1] ??
+      '';
 
     /* The quote has to be text the reader could actually have selected in that
        block — the endpoint resolves it against the real block text and refuses a

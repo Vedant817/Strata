@@ -15,10 +15,12 @@
    Deliberately not Inter. Self-hosted, subset to latin.
    ------------------------------------------------------------------------ */
 
-/* Keep off-screen prose and token-heavy code out of initial layout and theme
- * restyles. Auto containment preserves find-in-page, selection and accessibility;
- * the remembered size is reused after the block has been rendered once. */
-.prose-post > .block-with-notes:nth-child(n + 4) {
+/* Keep off-screen prose, end-of-article sections, and footer out of initial
+ * layout and theme restyles. Auto containment preserves find-in-page, selection
+ * and accessibility; the remembered size is reused once rendered. */
+.prose-post > .block-with-notes:nth-child(n + 2),
+.article-tail > section,
+footer[data-chrome='true'] {
   content-visibility: auto;
   contain-intrinsic-size: auto 220px;
 }

@@ -30,7 +30,7 @@ const navLinks = links;
           baseline, truncated at awkward widths, and vanished below lg — so the
           running header changed height depending on viewport. A tagline is a
           masthead element; it lives on the front page, where there is room. */}
-      <a href="/" class="group no-underline shrink-0">
+      <a href="/" data-astro-prefetch class="group no-underline shrink-0">
         <span class="font-serif text-[1.375rem] leading-none font-medium tracking-tight text-ink">
           Strata
         </span>
@@ -49,6 +49,7 @@ const navLinks = links;
               <li>
                 <a
                   href={l.href}
+                  data-astro-prefetch={l.href !== '/studio' && l.href !== '/write' ? '' : undefined}
                   class:list={[
                     'meta inline-block py-1.5 no-underline transition-colors hover:text-ink',
                     isActive(l.href) ? 'text-ink' : 'text-ink-3',
@@ -118,6 +119,8 @@ const navLinks = links;
         <button
           type="button"
           data-theme-toggle
+          data-theme-cookie={THEME_COOKIE}
+          data-density-cookie={DENSITY_COOKIE}
           aria-label="Switch between paper and ink"
           title="Switch between paper and ink"
           class="grid h-8 w-8 place-items-center border border-transparent text-ink-3 transition-colors hover:border-rule hover:text-ink"
@@ -154,7 +157,12 @@ const navLinks = links;
 
 {/* The command palette. Rendered always but hidden: without JavaScript the
     Search link above is a plain link to /search and this never opens. */}
-<div data-palette hidden>
+<div
+  data-palette
+  data-signed-in={signedIn ? '1' : '0'}
+  data-handle={handle ?? ''}
+  hidden
+>
   <div
     data-palette-overlay
     class="fixed inset-0 z-50 bg-ink/40"
@@ -197,266 +205,249 @@ const navLinks = links;
   </div>
 </div>
 
-<script is:inline define:vars={{ signedIn, handle }}>
+<script>
   (() => {
     /* Instant palette: one fetch of a compact index, then every keystroke
        filters in memory. No per-keystroke request, no debounce, no spinner.
        The index loads on the first intent to open, after fonts have the
        link, and the page list is usable before that fetch returns. */
-    const trigger = document.querySelector('[data-palette-trigger]');
-    const root = document.querySelector('[data-palette]');
-    if (!trigger || !root) return;
-    const input = root.querySelector('[data-palette-input]');
-    const list = root.querySelector('[data-palette-results]');
-    const all = root.querySelector('[data-palette-all]');
-    const overlay = root.querySelector('[data-palette-overlay]');
+    const trigger = document.querySelector<HTMLElement>('[data-palette-trigger]');
+    const root = document.querySelector<HTMLElement>('[data-palette]');
+    if (trigger && root) {
+      const signedIn = root.dataset.signedIn === '1';
+      const handle = root.dataset.handle || null;
+      const input = root.querySelector<HTMLInputElement>('[data-palette-input]');
+      const list = root.querySelector<HTMLElement>('[data-palette-results]');
+      const all = root.querySelector<HTMLAnchorElement>('[data-palette-all]');
+      const overlay = root.querySelector<HTMLElement>('[data-palette-overlay]');
+      if (input && list && all && overlay) {
+        const PAGES = [
+          { label: 'Go to Writing', hint: 'posts', href: '/writing', keys: 'writing posts all archive' },
+          { label: 'Go to Topics', hint: 'browse', href: '/topics', keys: 'topics browse subjects' },
+          { label: 'Go to Constellations', hint: 'graph', href: '/constellations', keys: 'constellations graph links' },
+          { label: 'Go to Lists', hint: 'curated', href: '/lists', keys: 'lists reading curated collections' },
+          { label: 'Go to About', hint: 'what is this', href: '/about', keys: 'about what is this strata thesis' },
+          { label: 'Your reading', hint: 'saved & history', href: '/reader', keys: 'reader history saved following' },
+          { label: 'Your week', hint: 'digest', href: '/week', keys: 'week digest updates' },
+          { label: 'Your inbox', hint: 'notifications', href: '/notifications', keys: 'inbox notifications replies mentions' },
+          { label: 'Writer Studio', hint: 'drafts & inbox', href: '/studio', keys: 'studio drafts captures voice attention' },
+          { label: 'Quick Capture', hint: 'fragment', href: '/capture', keys: 'capture dictate note phone' },
+          { label: 'First Loom', hint: 'revision loop', href: '/studio/loom', keys: 'loom revise diff walkthrough' },
+          { label: 'Canon Synthesis', hint: 'exports', href: '/studio/synthesis', keys: 'synthesis export gaps digest' },
+          { label: 'Reading settings', hint: 'depth density passkeys', href: '/settings', keys: 'settings depth density preferences theme passkey keys' },
+          { label: 'Write here & Import', hint: 'account & archive', href: '/write', keys: 'write claim handle import markdown substack wordpress' },
+          { label: 'Thesis metrics', hint: 'falsifiability', href: '/thesis', keys: 'thesis metrics numbers' },
+          { label: 'Privacy', hint: 'what we hold', href: '/privacy', keys: 'privacy forget data' },
+          ...(signedIn && handle
+            ? [{ label: `Your author page (@${handle})`, hint: 'profile', href: `/a/${handle}`, keys: `author profile ${handle}` }]
+            : []),
+        ];
 
-    const PAGES = [
-      { label: 'Go to Writing', hint: 'posts', href: '/writing', keys: 'writing posts all archive' },
-      { label: 'Go to Topics', hint: 'browse', href: '/topics', keys: 'topics browse subjects' },
-      { label: 'Go to Constellations', hint: 'graph', href: '/constellations', keys: 'constellations graph links' },
-      { label: 'Go to Lists', hint: 'curated', href: '/lists', keys: 'lists reading curated collections' },
-      { label: 'Go to About', hint: 'what is this', href: '/about', keys: 'about what is this strata thesis' },
-      { label: 'Your reading', hint: 'saved & history', href: '/reader', keys: 'reader history saved following' },
-      { label: 'Your week', hint: 'digest', href: '/week', keys: 'week digest updates' },
-      { label: 'Your inbox', hint: 'notifications', href: '/notifications', keys: 'inbox notifications replies mentions' },
-      { label: 'Writer Studio', hint: 'drafts & inbox', href: '/studio', keys: 'studio drafts captures voice attention' },
-      { label: 'Quick Capture', hint: 'fragment', href: '/capture', keys: 'capture dictate note phone' },
-      { label: 'First Loom', hint: 'revision loop', href: '/studio/loom', keys: 'loom revise diff walkthrough' },
-      { label: 'Canon Synthesis', hint: 'exports', href: '/studio/synthesis', keys: 'synthesis export gaps digest' },
-      { label: 'Reading settings', hint: 'depth density passkeys', href: '/settings', keys: 'settings depth density preferences theme passkey keys' },
-      { label: 'Write here & Import', hint: 'account & archive', href: '/write', keys: 'write claim handle import markdown substack wordpress' },
-      { label: 'Thesis metrics', hint: 'falsifiability', href: '/thesis', keys: 'thesis metrics numbers' },
-      { label: 'Privacy', hint: 'what we hold', href: '/privacy', keys: 'privacy forget data' },
-      ...(signedIn && handle
-        ? [{ label: `Your author page (@${handle})`, hint: 'profile', href: `/a/${handle}`, keys: `author profile ${handle}` }]
-        : []),
-    ];
+        type PalettePost = { slug: string; title: string; dek?: string; topic?: string; minutes?: number };
+        type PaletteItem = { label: string; hint: string; href: string; dek?: string; score?: number };
+        let posts: PalettePost[] | null = null;
+        let warmState: 'idle' | 'loading' | 'ready' | 'error' = 'idle';
 
-    let posts = null; // [{slug,title,dek,topic,minutes}]
-    let warmState = 'idle'; // 'idle' | 'loading' | 'ready' | 'error'
-    async function warm() {
-      if (warmState === 'loading' || warmState === 'ready') return;
-      warmState = 'loading';
-      try {
-        const res = await fetch('/api/search-index', { headers: { accept: 'application/json' } });
-        if (!res.ok) {
-          warmState = 'error';
-          return;
+        async function warm() {
+          if (warmState === 'loading' || warmState === 'ready') return;
+          warmState = 'loading';
+          try {
+            const res = await fetch('/api/search-index', { headers: { accept: 'application/json' } });
+            if (!res.ok) {
+              warmState = 'error';
+              return;
+            }
+            const json = await res.json();
+            if (Array.isArray(json.posts)) {
+              posts = json.posts;
+              warmState = 'ready';
+            } else {
+              warmState = 'error';
+            }
+          } catch {
+            posts = null;
+            warmState = 'error';
+          } finally {
+            if (!root!.hidden) render(input!.value);
+          }
         }
-        const json = await res.json();
-        if (Array.isArray(json.posts)) {
-          posts = json.posts;
-          warmState = 'ready';
-        } else {
-          warmState = 'error';
+
+        trigger.addEventListener('pointerenter', () => void warm(), { once: true });
+        trigger.addEventListener('focus', () => void warm(), { once: true });
+
+        let items: PaletteItem[] = [];
+        let active = -1;
+        let renderedQuery: string | null = null;
+        let lastFocus: Element | null = null;
+
+        function matchPosts(q: string): PaletteItem[] {
+          if (!posts) return [];
+          const out: Array<PaletteItem & { score: number }> = [];
+          for (const p of posts) {
+            const title = p.title.toLowerCase();
+            const hay = (p.title + ' ' + (p.dek || '') + ' ' + (p.topic || '')).toLowerCase();
+            let score = -1;
+            if (title.startsWith(q)) score = 0;
+            else if (title.includes(q)) score = 1;
+            else if (hay.includes(q)) score = 2;
+            if (score >= 0) {
+              out.push({
+                score,
+                label: p.title,
+                hint: [p.topic, p.minutes ? p.minutes + ' min' : null].filter(Boolean).join(' · '),
+                href: '/w/' + p.slug,
+                dek: p.dek,
+              });
+            }
+          }
+          out.sort((a, b) => a.score - b.score);
+          return out.slice(0, 7);
         }
-      } catch {
-        posts = null;
-        warmState = 'error';
-      } finally {
-        if (!root.hidden) render(input.value);
-      }
-    }
-    /* Warm on intent. An idle prefetch shares the slow link with the
-       webfonts, and the palette can list pages before the index arrives. */
-    trigger.addEventListener('pointerenter', () => void warm(), { once: true });
-    trigger.addEventListener('focus', () => void warm(), { once: true });
 
-    let items = []; // rendered rows: {label, hint, href}
-    let active = -1;
-    /* The query the current `items` were built from. A rerender of that same
-       query keeps the row the reader already moved to. */
-    let renderedQuery = null;
-    let lastFocus = null;
+        function matchPages(q: string): PaletteItem[] {
+          const out: PaletteItem[] = [];
+          for (const pg of PAGES) {
+            if (pg.label.toLowerCase().includes(q) || pg.keys.includes(q)) out.push(pg);
+          }
+          return out.slice(0, 4);
+        }
 
-    function matchPosts(q) {
-      if (!posts) return [];
-      const out = [];
-      for (const p of posts) {
-        const title = p.title.toLowerCase();
-        const hay = (p.title + ' ' + (p.dek || '') + ' ' + (p.topic || '')).toLowerCase();
-        let score = -1;
-        if (title.startsWith(q)) score = 0;
-        else if (title.includes(q)) score = 1;
-        else if (hay.includes(q)) score = 2;
-        if (score >= 0) {
-          out.push({
-            score,
-            label: p.title,
-            hint: [p.topic, p.minutes ? p.minutes + ' min' : null].filter(Boolean).join(' · '),
-            href: '/w/' + p.slug,
-            dek: p.dek,
+        function paint() {
+          const rows = list!.querySelectorAll('a');
+          rows.forEach((a, i) => {
+            const on = i === active;
+            a.classList.toggle('bg-sunken', on);
+            a.classList.toggle('text-ink', on);
+            a.classList.toggle('text-ink-2', !on);
+            a.setAttribute('aria-selected', on ? 'true' : 'false');
           });
+          input!.setAttribute('aria-activedescendant', active >= 0 ? 'palette-opt-' + active : '');
         }
-      }
-      out.sort((a, b) => a.score - b.score);
-      return out.slice(0, 7);
-    }
 
-    function matchPages(q) {
-      const out = [];
-      for (const pg of PAGES) {
-        if (pg.label.toLowerCase().includes(q) || pg.keys.includes(q)) out.push(pg);
-      }
-      return out.slice(0, 4);
-    }
+        function render(q: string) {
+          const query = q.trim().toLowerCase();
+          const previousHref = renderedQuery === query && active >= 0 ? items[active]?.href : null;
+          renderedQuery = query;
+          items = query ? [...matchPosts(query), ...matchPages(query)] : PAGES.slice(0, 5);
+          const kept = previousHref ? items.findIndex((it) => it.href === previousHref) : -1;
+          active = kept >= 0 ? kept : items.length ? 0 : -1;
+          list!.innerHTML = '';
+          input!.setAttribute('aria-activedescendant', '');
+          all!.href = '/search' + (query ? '?q=' + encodeURIComponent(q.trim()) : '');
+          if (!items.length) {
+            const empty = document.createElement('div');
+            empty.setAttribute('role', 'status');
+            empty.className = 'px-3 py-3 text-[0.9375rem] text-ink-3';
+            empty.textContent =
+              warmState === 'ready'
+                ? 'Nothing matches — try the full search.'
+                : warmState === 'error'
+                  ? 'Index unavailable — try the full search.'
+                  : 'Index still loading — try the full search.';
+            list!.appendChild(empty);
+            return;
+          }
+          items.forEach((it, i) => {
+            const a = document.createElement('a');
+            a.href = it.href;
+            a.id = 'palette-opt-' + i;
+            a.setAttribute('role', 'option');
+            a.className =
+              'flex items-baseline justify-between gap-3 px-3 py-2 no-underline ' +
+              (i === active ? 'bg-sunken text-ink' : 'text-ink-2');
+            a.setAttribute('aria-selected', i === active ? 'true' : 'false');
+            a.tabIndex = -1;
+            const label = document.createElement('span');
+            label.className = 'text-[0.9375rem] font-medium';
+            label.textContent = it.label;
+            const hint = document.createElement('span');
+            hint.className = 'meta shrink-0';
+            hint.textContent = it.hint || '';
+            a.appendChild(label);
+            a.appendChild(hint);
+            a.addEventListener('mousedown', (e) => e.preventDefault());
+            list!.appendChild(a);
+          });
+          paint();
+        }
 
-    function render(q) {
-      const query = q.trim().toLowerCase();
-      const previousHref = renderedQuery === query && active >= 0 ? items[active]?.href : null;
-      renderedQuery = query;
-      items = query ? [...matchPosts(query), ...matchPages(query)] : PAGES.slice(0, 5);
-      const kept = previousHref ? items.findIndex((it) => it.href === previousHref) : -1;
-      active = kept >= 0 ? kept : items.length ? 0 : -1;
-      list.innerHTML = '';
-      input.setAttribute('aria-activedescendant', '');
-      all.href = '/search' + (query ? '?q=' + encodeURIComponent(q.trim()) : '');
-      if (!items.length) {
-        const empty = document.createElement('div');
-        empty.setAttribute('role', 'status');
-        empty.className = 'px-3 py-3 text-[0.9375rem] text-ink-3';
-        empty.textContent =
-          warmState === 'ready'
-            ? 'Nothing matches — try the full search.'
-            : warmState === 'error'
-              ? 'Index unavailable — try the full search.'
-              : 'Index still loading — try the full search.';
-        list.appendChild(empty);
-        return;
-      }
-      /* The link *is* the option. It used to be an <li role="option"> wrapping
-         an <a>, which put aria-selected on the anchor instead of the option and
-         nested an interactive control inside a listbox option — so the active row
-         was never announced. One element, one role: the anchor keeps native
-         click, middle-click and ctrl-click, and Enter still navigates through
-         `items[active]`. */
-      items.forEach((it, i) => {
-        const a = document.createElement('a');
-        a.href = it.href;
-        a.id = 'palette-opt-' + i;
-        a.setAttribute('role', 'option');
-        a.className =
-          'flex items-baseline justify-between gap-3 px-3 py-2 no-underline ' +
-          (i === active ? 'bg-sunken text-ink' : 'text-ink-2');
-        a.setAttribute('aria-selected', i === active ? 'true' : 'false');
-        a.tabIndex = -1;
-        const label = document.createElement('span');
-        label.className = 'text-[0.9375rem] font-medium';
-        label.textContent = it.label;
-        const hint = document.createElement('span');
-        hint.className = 'meta shrink-0';
-        hint.textContent = it.hint || '';
-        a.appendChild(label);
-        a.appendChild(hint);
-        // Clicking a row navigates natively; mousedown first so the input
-        // blur handler (if any) cannot eat the click.
-        a.addEventListener('mousedown', (e) => e.preventDefault());
-        list.appendChild(a);
-      });
-      paint();
-    }
+        function open() {
+          lastFocus = document.activeElement;
+          root!.hidden = false;
+          document.body.style.overflow = 'hidden';
+          renderedQuery = null;
+          input!.value = '';
+          void warm();
+          render('');
+          try {
+            input!.focus({ preventScroll: true });
+          } catch {
+            input!.focus();
+          }
+          requestAnimationFrame(() => input!.focus());
+        }
 
-    function paint() {
-      const rows = list.querySelectorAll('a');
-      rows.forEach((a, i) => {
-        const on = i === active;
-        a.classList.toggle('bg-sunken', on);
-        a.classList.toggle('text-ink', on);
-        a.classList.toggle('text-ink-2', !on);
-        a.setAttribute('aria-selected', on ? 'true' : 'false');
-      });
-      input.setAttribute('aria-activedescendant', active >= 0 ? 'palette-opt-' + active : '');
-    }
+        function close() {
+          root!.hidden = true;
+          document.body.style.overflow = '';
+          if (lastFocus instanceof HTMLElement) lastFocus.focus();
+        }
 
-    function open() {
-      lastFocus = document.activeElement;
-      root.hidden = false;
-      document.body.style.overflow = 'hidden';
-      renderedQuery = null;
-      input.value = '';
-      warm();
-      render('');
-      // Focus synchronously first — in a background tab rAF may never fire,
-      // and an unfocused palette is a dead palette. The rAF re-asserts after
-      // layout in case the synchronous call raced the unhide.
-      try {
-        input.focus({ preventScroll: true });
-      } catch {
-        input.focus();
-      }
-      requestAnimationFrame(() => input.focus());
-    }
-    function close() {
-      root.hidden = true;
-      document.body.style.overflow = '';
-      if (lastFocus && lastFocus.focus) lastFocus.focus();
-    }
-
-    trigger.addEventListener('click', (e) => {
-      e.preventDefault();
-      if (root.hidden) open();
-      else close();
-    });
-    overlay.addEventListener('click', close);
-    input.addEventListener('input', () => render(input.value));
-    input.addEventListener('keydown', (e) => {
-      if (e.key === 'ArrowDown') {
-        e.preventDefault();
-        if (items.length) active = (active + 1) % items.length;
-        paint();
-      } else if (e.key === 'ArrowUp') {
-        e.preventDefault();
-        if (items.length) active = (active - 1 + items.length) % items.length;
-        paint();
-      } else if (e.key === 'Enter') {
-        if (active >= 0 && items[active]) {
+        trigger.addEventListener('click', (e) => {
           e.preventDefault();
-          window.location.href = items[active].href;
-        }
-      } else if (e.key === 'Escape') {
-        e.preventDefault();
-        close();
+          if (root.hidden) open();
+          else close();
+        });
+        overlay.addEventListener('click', close);
+        input.addEventListener('input', () => render(input.value));
+        input.addEventListener('keydown', (e) => {
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            if (items.length) active = (active + 1) % items.length;
+            paint();
+          } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            if (items.length) active = (active - 1 + items.length) % items.length;
+            paint();
+          } else if (e.key === 'Enter') {
+            if (active >= 0 && items[active]) {
+              e.preventDefault();
+              window.location.href = items[active].href;
+            }
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            close();
+          }
+        });
+        document.addEventListener('keydown', (e) => {
+          const mod = e.metaKey || e.ctrlKey;
+          const t = e.target as HTMLElement | null;
+          const typing = Boolean(t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable));
+          if (mod && (e.key === 'k' || e.key === 'K')) {
+            if (typing) return;
+            e.preventDefault();
+            if (root.hidden) open();
+            else close();
+          } else if (e.key === 'Escape' && !root.hidden) {
+            close();
+          }
+          if (!mod && e.key === '/' && root.hidden && !typing) {
+            e.preventDefault();
+            open();
+          }
+        });
       }
-    });
-    document.addEventListener('keydown', (e) => {
-      const mod = e.metaKey || e.ctrlKey;
-      if (mod && (e.key === 'k' || e.key === 'K')) {
-        // Never hijack typing: if the user is in a field, only an explicit
-        // click or Escape-then-shortcut opens the palette.
-        const t = e.target;
-        const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
-        if (typing) return;
-        e.preventDefault();
-        if (root.hidden) open();
-        else close();
-      } else if (e.key === 'Escape' && !root.hidden) {
-        close();
-      }
-      // `/` opens the palette from anywhere except a field. The footer legend
-      // does not advertise it; it is a gift for the kind of reader who tries.
-      if (!mod && e.key === '/' && root.hidden) {
-        const t = e.target;
-        const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
-        if (!typing) {
-          e.preventDefault();
-          open();
-        }
-      }
-    });
-  })();
-</script>
+    }
 
-<script is:inline define:vars={{ themeCookie: THEME_COOKIE, densityCookie: DENSITY_COOKIE }}>
-  (() => {
     const YEAR = 60 * 60 * 24 * 365;
-    const root = document.documentElement;
+    const htmlRoot = document.documentElement;
+    const themeBtn = document.querySelector<HTMLElement>('[data-theme-toggle]');
+    const themeCookie = themeBtn?.dataset.themeCookie || 'strata_theme';
+    const densityCookie = themeBtn?.dataset.densityCookie || 'strata_density';
 
-    // Coalesce per-control writes so rapid toggles never let an earlier response
-    // write a stale cookie over the latest choice.
-    const queuePref = (key) => {
+    const queuePref = (key: string) => {
       let inFlight = false;
-      let latest = null;
+      let latest: string | null = null;
       const flush = () => {
         if (inFlight || latest === null) return;
         const val = latest;
@@ -474,9 +465,8 @@ const navLinks = links;
             if (latest !== null) flush();
           });
       };
-      return (val) => {
+      return (val: string) => {
         latest = val;
-        // Let the synchronous visual repaint land before kicking off network I/O.
         setTimeout(flush, 0);
       };
     };
@@ -484,30 +474,26 @@ const navLinks = links;
     const syncDensity = queuePref('density');
     const themeColorMeta = document.querySelector('meta[name="theme-color"]');
 
-    document.querySelector('[data-theme-toggle]')?.addEventListener('click', () => {
-      const next = root.dataset.theme === 'ink' ? 'paper' : 'ink';
-      root.dataset.theme = next;
+    themeBtn?.addEventListener('click', () => {
+      const next = htmlRoot.dataset.theme === 'ink' ? 'paper' : 'ink';
+      htmlRoot.dataset.theme = next;
       document.cookie = `${themeCookie}=${next};path=/;max-age=${YEAR};samesite=lax`;
       if (themeColorMeta) themeColorMeta.setAttribute('content', next === 'ink' ? '#100f0d' : '#faf9f5');
-      /* The cookie above is what every page reads, so it is the whole feature
-         for this device. The account write is fire-and-forget: it exists so the
-         choice also reaches the reader's next browser at sign-in, and a slow or
-         failed write must never delay the click that already repainted. */
       syncTheme(next);
     });
 
-    const LABELS = { comfortable: 'aA', compact: 'A', roomy: 'aa' };
+    const LABELS: Record<string, string> = { comfortable: 'aA', compact: 'A', roomy: 'aa' };
     const order = ['comfortable', 'compact', 'roomy'];
     const densityLabel = document.querySelector('[data-density-label]');
     const paintDensity = () => {
-      if (densityLabel) densityLabel.textContent = LABELS[root.dataset.density] ?? 'aA';
+      if (densityLabel) densityLabel.textContent = LABELS[htmlRoot.dataset.density ?? 'comfortable'] ?? 'aA';
     };
     paintDensity();
 
     document.querySelector('[data-density-toggle]')?.addEventListener('click', () => {
-      const i = order.indexOf(root.dataset.density);
+      const i = order.indexOf(htmlRoot.dataset.density ?? '');
       const next = order[(i + 1) % order.length];
-      root.dataset.density = next;
+      htmlRoot.dataset.density = next;
       document.cookie = `${densityCookie}=${next};path=/;max-age=${YEAR};samesite=lax`;
       paintDensity();
       syncDensity(next);

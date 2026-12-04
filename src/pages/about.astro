@@ -1,11 +1,11 @@
 ---
 import Base from '../layouts/Base.astro';
 import { resolvePrefs, ANON_COOKIE } from '../lib/prefs';
-import { listAuthors, getStatusCounts } from '../lib/repo/taxonomy';
+import { loadAboutData } from '../lib/repo/taxonomy';
 
 const anonId = Astro.cookies.get(ANON_COOKIE)?.value ?? crypto.randomUUID();
 const prefs = resolvePrefs(Astro.cookies as never, anonId);
-const [authors, counts] = await Promise.all([listAuthors(), getStatusCounts()]);
+const { authors, counts } = await loadAboutData();
 ---
 
 <Base

@@ -388,12 +388,12 @@ const segHtml = (segments: Array<{ type: string; html?: string; text: string }>)
   }
 </div>
 
-<script is:inline>
+<script>
   (() => {
     /* Copy a snippet. The raw text is carried in data-code, because the visible
        markup is full of span elements and copying the DOM would copy the
        highlighting with it. */
-    for (const btn of document.querySelectorAll('[data-code-copy]')) {
+    for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-code-copy]')) {
       btn.addEventListener('click', async () => {
         const pre = btn.closest('.code-figure')?.querySelector('[data-code]');
         const text = pre?.getAttribute('data-code') ?? '';

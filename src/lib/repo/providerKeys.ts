@@ -128,6 +128,27 @@ export async function resolveKey(userId: string, providerId: string): Promise<st
   }
 }
 
+/**
+ * Which providers have a valid, decipherable user key in a single query.
+ * Avoids one DB round-trip per provider on signed-in article loads.
+ */
+export async function configuredProviderIds(userId: string): Promise<Set<string>> {
+  const database = await readyDb();
+  const rows = await database
+    .select()
+    .from(userProviderKeys)
+    .where(eq(userProviderKeys.userId, userId));
+  const ids = new Set<string>();
+  for (const row of rows) {
+    try {
+      if (openSealed(row)) ids.add(row.providerId);
+    } catch (err) {
+      console.error('[strata] provider key failed to open:', err);
+    }
+  }
+  return ids;
+}
+
 export async function chosenModel(
   userId: string,
   providerId: string,

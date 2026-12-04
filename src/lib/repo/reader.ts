@@ -1,5 +1,5 @@
-import { and, desc, eq, isNull, or, sql } from 'drizzle-orm';
-import { readyDb } from '../db';
+import { and, desc, eq, isNull, or, sql, type SQLWrapper } from 'drizzle-orm';
+import { readyDb, type Db } from '../db';
 import { annotations, follows, posts, postVersions, readReceipts, savedPosts, topics } from '../db/schema';
 
 export interface ReadEntry {
@@ -36,20 +36,58 @@ export async function getReaderMemory(anonId: string, userId: string | null) {
   const who = userId
     ? or(eq(readReceipts.anonId, anonId), eq(readReceipts.userId, userId))
     : eq(readReceipts.anonId, anonId);
+  const noteWho = userId
+    ? or(and(isNull(annotations.authorId), eq(annotations.anonId, anonId)), eq(annotations.authorId, userId))
+    : and(eq(annotations.anonId, anonId), isNull(annotations.authorId));
 
-  const reads = await database
-    .select({
-      postId: readReceipts.postId,
-      versionId: readReceipts.versionId,
-      readAt: readReceipts.readAt,
-      slug: posts.slug,
-      title: posts.title,
-    })
-    .from(readReceipts)
-    .innerJoin(posts, eq(readReceipts.postId, posts.id))
-    .where(who)
-    .orderBy(desc(readReceipts.readAt))
-    .limit(50);
+  const [reads, noteRows, topicRows, saved, followed] = await Promise.all([
+    database
+      .select({
+        postId: readReceipts.postId,
+        versionId: readReceipts.versionId,
+        readAt: readReceipts.readAt,
+        slug: posts.slug,
+        title: posts.title,
+        versionNumber: postVersions.versionNumber,
+        currentVersionNumber: sql<number>`coalesce((
+          select pv.version_number from post_versions pv
+          where pv.id = ${posts.currentVersionId}
+          limit 1
+        ), 1)`,
+      })
+      .from(readReceipts)
+      .innerJoin(posts, eq(readReceipts.postId, posts.id))
+      .innerJoin(postVersions, eq(readReceipts.versionId, postVersions.id))
+      .where(who)
+      .orderBy(desc(readReceipts.readAt))
+      .limit(50),
+    database
+      .select({
+        id: annotations.id,
+        kind: annotations.kind,
+        body: annotations.body,
+        isPrivate: annotations.isPrivate,
+        createdAt: annotations.createdAt,
+        postSlug: posts.slug,
+        postTitle: posts.title,
+      })
+      .from(annotations)
+      .innerJoin(posts, eq(annotations.postId, posts.id))
+      .where(and(eq(annotations.status, 'visible'), noteWho))
+      .orderBy(desc(annotations.createdAt))
+      .limit(50),
+    database
+      .select({ name: topics.name, slug: topics.slug })
+      .from(topics)
+      .innerJoin(posts, eq(posts.topicId, topics.id))
+      .innerJoin(readReceipts, eq(readReceipts.postId, posts.id))
+      .where(who)
+      .groupBy(topics.id)
+      .orderBy(desc(sql`count(*)`))
+      .limit(10),
+    getSaved(memoryKeyFor(userId, anonId)),
+    getFollowedAuthors(memoryKeyFor(userId, anonId)),
+  ]);
 
   // One row per post: the latest read. A reader who opened v3 then v5 saw v5.
   const latest = new Map<string, (typeof reads)[number]>();
@@ -57,64 +95,25 @@ export async function getReaderMemory(anonId: string, userId: string | null) {
     if (!latest.has(r.postId)) latest.set(r.postId, r);
   }
 
-  const entries: ReadEntry[] = [];
-  for (const r of latest.values()) {
-    const [version] = await database
-      .select({ versionNumber: postVersions.versionNumber })
-      .from(postVersions)
-      .where(eq(postVersions.id, r.versionId))
-      .limit(1);
-    const [current] = await database
-      .select({ n: postVersions.versionNumber })
-      .from(postVersions)
-      .where(eq(postVersions.postId, r.postId))
-      .orderBy(desc(postVersions.versionNumber))
-      .limit(1);
-    entries.push({
+  const entries: ReadEntry[] = [...latest.values()].map((r) => {
+    const versionNumber = Number(r.versionNumber ?? 1);
+    const currentVersionNumber = Number(r.currentVersionNumber ?? 1);
+    return {
       slug: r.slug,
       title: r.title,
-      versionNumber: version?.versionNumber ?? 1,
-      currentVersionNumber: current?.n ?? 1,
-      behind: (current?.n ?? 1) > (version?.versionNumber ?? 1),
+      versionNumber,
+      currentVersionNumber,
+      behind: currentVersionNumber > versionNumber,
       readAt: r.readAt,
-    });
-  }
-
-  const noteWho = userId
-    ? or(and(isNull(annotations.authorId), eq(annotations.anonId, anonId)), eq(annotations.authorId, userId))
-    : and(eq(annotations.anonId, anonId), isNull(annotations.authorId));
-  const noteRows = await database
-    .select({
-      id: annotations.id,
-      kind: annotations.kind,
-      body: annotations.body,
-      isPrivate: annotations.isPrivate,
-      createdAt: annotations.createdAt,
-      postSlug: posts.slug,
-      postTitle: posts.title,
-    })
-    .from(annotations)
-    .innerJoin(posts, eq(annotations.postId, posts.id))
-    .where(and(eq(annotations.status, 'visible'), noteWho))
-    .orderBy(desc(annotations.createdAt))
-    .limit(50);
-
-  const topicRows = await database
-    .select({ name: topics.name, slug: topics.slug })
-    .from(topics)
-    .innerJoin(posts, eq(posts.topicId, topics.id))
-    .innerJoin(readReceipts, eq(readReceipts.postId, posts.id))
-    .where(who)
-    .groupBy(topics.id)
-    .orderBy(desc(sql`count(*)`))
-    .limit(10);
+    };
+  });
 
   return {
     entries,
     notes: noteRows as ReaderNote[],
     topics: topicRows,
-    saved: await getSaved(memoryKeyFor(userId, anonId)),
-    followed: await getFollowedAuthors(memoryKeyFor(userId, anonId)),
+    saved,
+    followed,
   };
 }
 
@@ -145,13 +144,17 @@ export async function toggleFollow(followerKey: string, authorId: string): Promi
   return true;
 }
 
-export async function isSaved(saverKey: string, postId: string): Promise<boolean> {
-  const database = await readyDb();
-  const rows = await database
+export function isSavedQuery(database: Db, saverKey: string, postId: SQLWrapper | string) {
+  return database
     .select({ saverKey: savedPosts.saverKey })
     .from(savedPosts)
-    .where(and(eq(savedPosts.saverKey, saverKey), eq(savedPosts.postId, postId)))
+    .where(and(eq(savedPosts.saverKey, saverKey), sql`${savedPosts.postId} = ${postId}`))
     .limit(1);
+}
+
+export async function isSaved(saverKey: string, postId: string): Promise<boolean> {
+  const database = await readyDb();
+  const rows = await isSavedQuery(database, saverKey, postId);
   return rows.length > 0;
 }
 

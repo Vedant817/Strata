@@ -141,26 +141,26 @@ const graph = jsonLd.length
   </head>
 
   <body class={bodyClass}>
-    <script is:inline>
+    <script>
       (() => {
-        if (typeof PerformanceObserver === 'undefined' || !navigator.sendBeacon || navigator.doNotTrack === '1' || navigator.globalPrivacyControl || Math.random() >= 0.05) return;
-        const sample = { page: location.pathname === '/' ? 'home' : location.pathname.startsWith('/w/') ? 'article' : 'other', device: matchMedia('(max-width: 767px)').matches ? 'mobile' : 'desktop' };
+        if (typeof PerformanceObserver === 'undefined' || !navigator.sendBeacon || navigator.doNotTrack === '1' || (navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl || Math.random() >= 0.05) return;
+        const sample: { page: string; device: string; lcp?: number; cls?: number; interaction?: number } = { page: location.pathname === '/' ? 'home' : location.pathname.startsWith('/w/') ? 'article' : 'other', device: matchMedia('(max-width: 767px)').matches ? 'mobile' : 'desktop' };
         let session = 0, start = 0, last = 0;
         if (PerformanceObserver.supportedEntryTypes?.includes('layout-shift')) sample.cls = 0;
-        const observers = [];
-        const observe = (type, callback, options = {}) => {
+        const observers: PerformanceObserver[] = [];
+        const observe = (type: string, callback: (entries: PerformanceEntry[]) => void, options: PerformanceObserverInit = {}) => {
           if (!PerformanceObserver.supportedEntryTypes?.includes(type)) return;
-          const observer = new PerformanceObserver(list => callback(list.getEntries()));
+          const observer = new PerformanceObserver((list) => callback(list.getEntries()));
           observer.observe({ type, buffered: true, ...options }); observers.push(observer);
         };
-        observe('largest-contentful-paint', entries => { sample.lcp = entries.at(-1).startTime; });
-        observe('layout-shift', entries => { for (const e of entries) {
+        observe('largest-contentful-paint', (entries) => { const lastEntry = entries.at(-1); if (lastEntry) sample.lcp = lastEntry.startTime; });
+        observe('layout-shift', (entries) => { for (const raw of entries) { const e = raw as PerformanceEntry & { hadRecentInput?: boolean; value: number };
           if (e.hadRecentInput) continue;
           if (e.startTime - last > 1000 || e.startTime - start > 5000) { session = 0; start = e.startTime; }
           session += e.value; last = e.startTime; sample.cls = Math.max(sample.cls || 0, session);
         }});
         // Worst observed interaction duration, a diagnostic rather than field INP.
-        observe('event', entries => { for (const e of entries) if (e.interactionId) sample.interaction = Math.max(sample.interaction || 0, e.duration); }, { durationThreshold: 16 });
+        observe('event', (entries) => { for (const raw of entries) { const e = raw as PerformanceEntry & { interactionId?: number }; if (e.interactionId) sample.interaction = Math.max(sample.interaction || 0, e.duration); } }, { durationThreshold: 16 } as PerformanceObserverInit);
         let sent = false;
         const send = () => { if (sent || !('lcp' in sample)) return; sent = true;
           navigator.sendBeacon('/api/vitals', new Blob([JSON.stringify(sample)], { type: 'application/json' }));

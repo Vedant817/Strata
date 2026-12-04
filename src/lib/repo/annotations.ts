@@ -10,7 +10,7 @@
  *     belongs to — it never silently re-attaches to different prose.
  */
 
-import { and, asc, eq, gte, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, isNull, or, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
 import { readyDb, type Db } from '../db';
 import { annotations, annotationReactions, annotationReports, posts, users } from '../db/schema';
 import { nanoid } from '../ids';
@@ -791,7 +791,32 @@ export async function toggleReaction(
   return true;
 }
 
-/** Which of the three reactions this reader has already given, per note. */export async function myReactions(
+export function myReactionsForPostQuery(database: Db, voterKey: string, postId: SQLWrapper | string) {
+  return database
+    .select({
+      annotationId: annotationReactions.annotationId,
+      kind: annotationReactions.kind,
+    })
+    .from(annotationReactions)
+    .where(
+      and(
+        eq(annotationReactions.voterKey, voterKey),
+        sql`${annotationReactions.annotationId} in (select ${annotations.id} from ${annotations} where ${annotations.postId} = ${postId})`,
+      ),
+    );
+}
+
+export function toReactionSet(rows: Array<{ annotationId: string; kind: string }>): Set<string> {
+  return new Set(rows.map((r) => `${r.annotationId}:${r.kind}`));
+}
+
+export async function myReactionsForPost(voterKey: string, postId: string): Promise<Set<string>> {
+  const database = await readyDb();
+  return toReactionSet(await myReactionsForPostQuery(database, voterKey, postId));
+}
+
+/** Which of the three reactions this reader has already given, per note. */
+export async function myReactions(
   voterKey: string,
   noteIds: string[],
 ): Promise<Set<string>> {
@@ -804,7 +829,7 @@ export async function toggleReaction(
     })
     .from(annotationReactions)
     .where(and(eq(annotationReactions.voterKey, voterKey), inArray(annotationReactions.annotationId, noteIds)));
-  return new Set(rows.map((r) => `${r.annotationId}:${r.kind}`));
+  return toReactionSet(rows);
 }
 
 /** Attach every anonymous note from this browser to a claimed account. */

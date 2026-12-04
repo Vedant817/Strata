@@ -10,26 +10,42 @@
  */
 
 import { sql, type SQLWrapper } from 'drizzle-orm';
-import { readyDb } from '../db';
+import { runVerifiedBatch, type Db } from '../db';
 import { posts, postVersions } from '../db/schema';
 import { timed } from '../server-timing';
 import {
   annotationRowsQuery,
+  myReactionsForPostQuery,
   participantCountQuery,
+  toReactionSet,
+  voterKeyFor,
   type AnnotationRow,
 } from './annotations';
+import { postHighlightsQuery } from './highlights';
 import {
   adjacentQueries,
   buildRevisionView,
   hydratePost,
+  lastReceiptQuery,
   postBySlugQuery,
   previousVersionQuery,
   versionHistoryQuery,
   type PostWithBody,
   type RevisionView,
 } from './posts';
+import { isSavedQuery, memoryKeyFor } from './reader';
+import { recommendationsQuery, toRecommendations, type RecommendationRow } from './recommend';
+import type { Recommendation } from '../recommend';
 import { assembleNeighbourhood, neighbourhoodStatements, type Neighbourhood } from './taxonomy';
 import { mentionRowsQuery, toMentions, type Mention } from './webmentions';
+
+export interface ArticleViewerState {
+  lastSeen: { versionId: string; versionNumber: number; readAt: number } | null;
+  isSaved: boolean;
+  highlights: Array<{ postId: string; blockId: string; text: string; createdAt: number }>;
+  myReactionSet: Set<string>;
+  nextReads: Recommendation[];
+}
 
 export interface ArticleDocument {
   post: PostWithBody;
@@ -44,6 +60,7 @@ export interface ArticleDocument {
   noteRows: AnnotationRow[];
   participants: number;
   neighbourhood: Neighbourhood | null;
+  viewerState: ArticleViewerState | null;
 }
 
 function slugField(column: SQLWrapper, slug: string) {
@@ -52,10 +69,11 @@ function slugField(column: SQLWrapper, slug: string) {
 
 export async function loadArticleDocument(
   slug: string,
-  viewer: { anonId?: string | null },
+  viewer: { anonId?: string | null; includeViewerState?: boolean },
 ): Promise<ArticleDocument | null> {
   return timed('article_data', async () => {
-    const database = await readyDb();
+    const anonForNotes = viewer.anonId ?? null;
+    const viewerAnon = viewer.includeViewerState && anonForNotes ? anonForNotes : null;
     const postId = slugField(posts.id, slug);
     const authorId = slugField(posts.authorId, slug);
     const publishedAt = slugField(posts.publishedAt, slug);
@@ -64,25 +82,40 @@ export async function loadArticleDocument(
       select ${postVersions.versionNumber} from ${postVersions}
       where ${postVersions.id} = ${currentVersionId}
     )`;
-    const buildCore = () => {
-      const [newer, older] = adjacentQueries(database, authorId, publishedAt, postId);
-      return [
-        postBySlugQuery(database, slug),
-        previousVersionQuery(database, postId, currentNumber),
-        versionHistoryQuery(database, postId),
+    const buildBase = (db: Db) => {
+      const [newer, older] = adjacentQueries(db, authorId, publishedAt, postId);
+      const core = [
+        postBySlugQuery(db, slug),
+        previousVersionQuery(db, postId, currentNumber),
+        versionHistoryQuery(db, postId),
         newer,
         older,
-        mentionRowsQuery(database, postId),
-        annotationRowsQuery(database, postId, { anonId: viewer.anonId ?? null }),
-        participantCountQuery(database, postId),
+        mentionRowsQuery(db, postId),
+        annotationRowsQuery(db, postId, { anonId: anonForNotes }),
+        participantCountQuery(db, postId),
+      ] as const;
+      if (!viewerAnon) return core;
+      return [
+        ...core,
+        lastReceiptQuery(db, viewerAnon, postId),
+        isSavedQuery(db, memoryKeyFor(null, viewerAnon), postId),
+        postHighlightsQuery(db, postId, viewerAnon, null),
+        myReactionsForPostQuery(db, voterKeyFor(null, viewerAnon), postId),
+        recommendationsQuery(db, viewerAnon, null, postId, postId),
       ] as const;
     };
-    const [links, forks, nodes] = neighbourhoodStatements(database, postId);
-    const runCore = () => database.batch(buildCore());
-    type CoreRows = Awaited<ReturnType<typeof runCore>>;
+    type BaseRows = Awaited<ReturnType<typeof runCore>>;
+    const runCore = () => runVerifiedBatch((db) => buildBase(db));
 
     const toDocument = (
-      [
+      rows: BaseRows,
+      graphInputs: {
+        linkRows: Awaited<ReturnType<typeof neighbourhoodStatements>>[0] extends PromiseLike<infer L> ? L : never;
+        forkRows: Awaited<ReturnType<typeof neighbourhoodStatements>>[1] extends PromiseLike<infer F> ? F : never;
+        graphRows: Awaited<ReturnType<typeof neighbourhoodStatements>>[2] extends PromiseLike<infer G> ? G : never;
+      } | null,
+    ): ArticleDocument | null => {
+      const [
         postRows,
         previousRows,
         versions,
@@ -91,13 +124,7 @@ export async function loadArticleDocument(
         mentionRows,
         noteRows,
         participantRows,
-      ]: CoreRows,
-      graphInputs: {
-        linkRows: Awaited<typeof links>;
-        forkRows: Awaited<typeof forks>;
-        graphRows: Awaited<typeof nodes>;
-      } | null,
-    ): ArticleDocument | null => {
+      ] = rows;
       const post = hydratePost(postRows[0]);
       if (!post) return null;
       const previous = previousRows[0] ?? null;
@@ -114,6 +141,22 @@ export async function loadArticleDocument(
           neighbourhood = null;
         }
       }
+      let viewerState: ArticleViewerState | null = null;
+      if (viewerAnon && rows.length >= 13) {
+        const lastSeenRows = rows[8] as Array<{ versionId: string; versionNumber: number; readAt: number }>;
+        const savedRows = rows[9] as Array<{ saverKey: string }>;
+        const highlightRows = rows[10] as Array<{ postId: string; blockId: string; text: string; createdAt: number }>;
+        const reactionRows = rows[11] as Array<{ annotationId: string; kind: string }>;
+        const recommendRows = rows[12] as RecommendationRow[];
+        const lastSeen = lastSeenRows[0] ?? null;
+        viewerState = {
+          lastSeen,
+          isSaved: savedRows.length > 0,
+          highlights: highlightRows,
+          myReactionSet: toReactionSet(reactionRows),
+          nextReads: lastSeen ? toRecommendations(recommendRows) : [],
+        };
+      }
       return {
         post,
         view: buildRevisionView(post.version, previous, post.blocks),
@@ -123,29 +166,25 @@ export async function loadArticleDocument(
         noteRows,
         participants: Number(participantRows[0]?.n ?? 0),
         neighbourhood,
+        viewerState,
       };
     };
 
     try {
-      const [
-        postRows,
-        previousRows,
-        versions,
-        newerRows,
-        olderRows,
-        mentionRows,
-        noteRows,
-        participantRows,
-        linkRows,
-        forkRows,
-        graphRows,
-      ] = await database.batch([...buildCore(), links, forks, nodes]);
-      return toDocument(
-        [postRows, previousRows, versions, newerRows, olderRows, mentionRows, noteRows, participantRows],
-        { linkRows, forkRows, graphRows },
-      );
+      const res = await runVerifiedBatch((db) => {
+        const [links, forks, nodes] = neighbourhoodStatements(db, postId);
+        return [...buildBase(db), links, forks, nodes] as const;
+      });
+      const baseLen = viewerAnon ? 13 : 8;
+      const baseRows = res.slice(0, baseLen) as unknown as BaseRows;
+      const [linkRows, forkRows, graphRows] = res.slice(baseLen) as [
+        Awaited<ReturnType<typeof neighbourhoodStatements>>[0] extends PromiseLike<infer L> ? L : never,
+        Awaited<ReturnType<typeof neighbourhoodStatements>>[1] extends PromiseLike<infer F> ? F : never,
+        Awaited<ReturnType<typeof neighbourhoodStatements>>[2] extends PromiseLike<infer G> ? G : never,
+      ];
+      return toDocument(baseRows, { linkRows, forkRows, graphRows });
     } catch {
-      /* Neighbourhood reads are optional; retry only the core article reads
+      /* Neighbourhood reads are optional; retry only the base article reads
          so a graph query error renders the article without the diagram. */
       return toDocument(await runCore(), null);
     }
